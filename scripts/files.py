@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import app as setup
 import ewz
+import mcpb
 
 LIST = "SHA256SUMS"
 SCRIPTS = ("install.sh", "install.ps1")
@@ -21,7 +22,7 @@ SCRIPTS = ("install.sh", "install.ps1")
 def problems(app, version, dist, root):
     """What is missing from the release or its documents, and what is too much."""
     found = {path.name for path in dist.iterdir()}
-    wanted = setup.files(app) | {*SCRIPTS, LIST, f"{app['name']}-Setup.ewz"}
+    wanted = setup.files(app) | {*SCRIPTS, LIST}
     wrong = [f"{name} is missing" for name in sorted(wanted - found)]
     wrong += [f"{name} does not belong here" for name in sorted(found - wanted)]
     wrong += [f"{name} is empty" for name in sorted(wanted & found) if not (dist / name).stat().st_size]
@@ -38,7 +39,13 @@ def main():
     app, version, dist, root = setup.settings(), os.environ["APP_VERSION"], Path("dist").resolve(), Path.cwd()
     for name in SCRIPTS:
         shutil.copyfile(next(path for path in (root / name, root / "scripts" / name) if path.is_file()), dist / name)
-    ewz.make(app, version, dist)
+    if app.get("mcpb"):
+        mcpb.make(app, version, dist)
+    if not setup.left_out(app, ".ewz"):
+        ewz.make(app, version, dist)
+    for path in list(dist.iterdir()):
+        if setup.left_out(app, path.name):
+            path.unlink()
     sums = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in dist.iterdir()}
     (dist / LIST).write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)), encoding="ascii")
     if wrong := problems(app, version, dist, root):

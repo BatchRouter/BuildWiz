@@ -4,10 +4,13 @@ BuildWiz tests a Rust desktop app and builds every file people download, for Win
 
 | System | Files |
 | --- | --- |
-| Linux x64 and ARM64 | `.deb`, `.rpm`, `.AppImage` with `.zsync`, `.tar.gz` |
-| macOS | `.dmg` for every Mac, `.tar.gz` for Apple silicon and for Intel |
-| Windows x64 and ARM64 | setup program, `.zip` |
 | All of them | `<Name>-Setup.ewz`, `install.sh`, `install.ps1`, `SHA256SUMS` |
+| Windows x64 and ARM64 | setup program, `.zip` |
+| macOS | `.dmg` and `.pkg` for every Mac, `.tar.gz` for Apple silicon and for Intel |
+| Linux x64 and ARM64 | `.deb`, `.rpm`, `.AppImage` with `.zsync`, `.tar.gz` |
+| AI clients | `.mcpb`, for an app that is an [MCP server](#an-mcp-server) |
+
+An app gets all of them, and can [leave some out](#settings).
 
 The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. The archives can have [names of their own](#an-app-with-commands). [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
 
@@ -65,6 +68,8 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `systems` | Leave it out for all six: `linux-x64`, `linux-arm64`, `macos-apple-silicon`, `macos-intel`, `windows-x64`, `windows-arm64`. |
 | `git-libraries` | Repositories such as `example/library` that may supply libraries. Everything else has to come from crates.io. `Cargo.toml` names a full commit of each. |
 | `commands`, `window`, `archives` | For [an app with commands](#an-app-with-commands). |
+| `leave-out` | Formats this app does not publish, by the end of their names: `[".pkg", ".rpm"]`. |
+| `mcpb` | For [an MCP server](#an-mcp-server). |
 | `preview` | `true` publishes each release as a [preview](#previews). |
 | `linux.categories` | Where the app menu shows it. |
 | `linux.comment` | The text in the app menu, when it is not the summary. |
@@ -92,11 +97,15 @@ archives = "hashwiz-{version}-{target}"
 install = ["python3 packaging/test_install.py --target {target} {archive}"]
 ```
 
-- `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml` and prints its own name and the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup puts its folder on the user's `PATH`, and the AppImage runs them by name.
+- `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml` and prints its own name and the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup and the macOS `.pkg` put their folder on the `PATH`, and the AppImage runs them by name.
 - `window` names the program that the app menu starts, when that is not `<name>`. A program of its own can use `windows_subsystem = "windows"`, so Windows opens no terminal behind the window.
 - `archives` keeps the old names of the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`.
 
-With `commands`, the macOS archives hold the programs side by side, so an install script can take them out. The `.app` is in the `.dmg` and the `.ewz`.
+With `commands`, the macOS archives hold the programs side by side, so an install script can take them out. The `.app` is in the `.dmg`, the `.pkg` and the `.ewz`.
+
+### An MCP server
+
+`mcpb = "packaging/mcpb"` makes `<name>-<version>.mcpb`, a [bundle](https://github.com/modelcontextprotocol/mcpb) that adds the app to an AI client. The folder has a `manifest.json` with the same version as `Cargo.toml`, and everything else in it goes into the bundle too. The program for each system is added as `server/<Rust target>/<name>`. A manifest names one command for macOS and one for Linux, so a script in the folder has to pick the processor. Windows on ARM uses the x64 program.
 
 ### Previews
 

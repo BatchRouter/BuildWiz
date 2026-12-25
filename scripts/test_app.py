@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app
 import ewz
 import files
+import mcpb
 
 SETTINGS = """name = "TestWiz"
 id = "com.example.TestWiz"
@@ -55,6 +56,7 @@ class AppTest(unittest.TestCase):
             'window = "../tw"\n' + SETTINGS: "not a program name",
             'archives = "testwiz-{version}"\n' + SETTINGS: "with {target} in it",
             'archives = "a/{target}"\n' + SETTINGS: "with {target} in it",
+            'leave-out = "pkg"\n' + SETTINGS: "must be a list",
             'preview = "yes"\n' + SETTINGS: "preview in .* must be",
         }.items():
             self.write(text)
@@ -116,6 +118,37 @@ class AppTest(unittest.TestCase):
         plist = plistlib.loads((contents / "Info.plist").read_bytes())
         self.assertEqual((plist["CFBundleExecutable"], plist["CFBundleIdentifier"], plist["CFBundleShortVersionString"]),
                          ("testwiz-desktop", "com.example.TestWiz", "1.2.3"))
+
+    def test_a_format_can_be_left_out(self):
+        self.write('leave-out = [".AppImage", ".pkg", ".ewz"]\n' + SETTINGS)
+        found = app.settings(self.root)
+        names = app.files(found)
+        self.assertIn("testwiz-macos-universal.dmg", names)
+        self.assertIn("testwiz-linux-x64.deb", names)
+        self.assertFalse([name for name in names if name.endswith((".AppImage", ".AppImage.zsync", ".pkg", ".ewz"))])
+        self.assertEqual(len(app.files({**found, "leave-out": []})), len(names) + 6)
+        with self.assertRaisesRegex(ValueError, "no file ends with"):
+            app.files({**found, "leave-out": [".msi"]})
+
+    def test_the_mcpb_has_a_program_for_each_system(self):
+        self.write('mcpb = "packaging/mcpb"\n' + SETTINGS)
+        found = app.settings(self.root)
+        (self.root / "packaging/mcpb/server").mkdir(parents=True)
+        manifest = self.root / "packaging/mcpb/manifest.json"
+        manifest.write_text('{"name": "testwiz", "version": "1.2.3"}')
+        (self.root / "packaging/mcpb/server/launch.sh").write_text("start")
+        (self.root / "LICENSE").write_text("license")
+        self.recipe(found, linux=["testwiz", *mcpb.DOCUMENTS], windows=["testwiz.exe", *mcpb.DOCUMENTS],
+                    macos=["TestWiz.app/Contents/MacOS/testwiz", *(f"TestWiz.app/Contents/Resources/{name}" for name in mcpb.DOCUMENTS)])
+        with patch.object(app, "ROOT", self.root):
+            inside = mcpb.content(found, "1.2.3", self.root / "dist")
+            self.assertEqual({name for name, (_, runs) in inside.items() if runs}, {
+                "server/launch.sh", "server/x86_64-pc-windows-msvc/testwiz.exe", "server/x86_64-unknown-linux-gnu/testwiz",
+                "server/aarch64-unknown-linux-gnu/testwiz", "server/x86_64-apple-darwin/testwiz", "server/aarch64-apple-darwin/testwiz"})
+            self.assertEqual(len(inside), 3 + 5 * 3)
+            manifest.write_text('{"name": "testwiz", "version": "1.2.2"}')
+            with self.assertRaisesRegex(ValueError, "must name testwiz 1.2.3"):
+                mcpb.content(found, "1.2.3", self.root / "dist")
 
     def test_the_ewz_has_one_program_for_each_system(self):
         found = app.settings(self.root)

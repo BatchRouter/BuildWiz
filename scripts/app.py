@@ -47,6 +47,7 @@ SETTINGS = {
     "name": (str, True), "id": (str, True), "publisher": (str, True), "publisher-url": (str, False),
     "summary": (str, True), "description": (str, True), "systems": (list, False), "git-libraries": (list, False),
     "commands": (list, False), "window": (str, False), "archives": (str, False), "preview": (bool, False),
+    "mcpb": (str, False), "leave-out": (list, False),
     "linux.comment": (str, False), "linux.categories": (str, True), "linux.section": (str, False),
     "linux.needs": (list, False), "linux.build": (list, False),
     "windows.id": (str, True), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
@@ -151,15 +152,25 @@ def environment(app, number):
 
 
 def files(app):
-    """Every file the systems of an app give, without install scripts, .ewz and SHA256SUMS."""
-    slug, found = app["name"].lower(), set()
+    """Every file of a release that this setup makes, without the install scripts and the checksums."""
+    slug, found = app["name"].lower(), {f"{app['name']}-Setup.ewz"}
     for system in app["systems"]:
         endings = {"linux": (".AppImage", ".AppImage.zsync", ".deb", ".rpm"), "macos": (),
                    "windows": ("-setup.exe",)}[system.split("-")[0]]
         found |= {archive(app, system), *(f"{slug}-{system}{ending}" for ending in endings)}
     if universal(app):
-        found.add(f"{slug}-macos-universal.dmg")
-    return found
+        found |= {f"{slug}-macos-universal.dmg", f"{slug}-macos-universal.pkg"}
+    if app.get("mcpb"):
+        found.add(f"{slug}-{version()}.mcpb")
+    for ending in app.get("leave-out", []):
+        if not any(name.endswith(ending) for name in found):
+            raise ValueError(f"leave-out names {ending}, but no file ends with that")
+    return {name for name in found if not left_out(app, name)}
+
+
+def left_out(app, name):
+    """An AppImage and its .zsync belong together."""
+    return name.removesuffix(".zsync").endswith(tuple(app.get("leave-out", [])))
 
 
 def universal(app):
@@ -217,7 +228,7 @@ def jobs(app):
 
 
 def plan(app):
-    version()
+    files(app)  # Finds mistakes in the version and the names before anything is built.
     preview = json.dumps(app.get("preview", False))
     tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True).stdout.strip()
     tests, builds = jobs(app)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the macOS app, its archive and its disk image. app.py runs it.
+# Makes the macOS app, its archive, its disk image and its installer package. app.py runs it.
 #   bash package.sh <version> <apple-silicon|intel> <folder with the programs> <documents> <output folder>
 #   bash package.sh <version> universal <folder with both archives>
 # The archive holds the app, or the programs themselves for an app with commands.
@@ -77,6 +77,34 @@ if [[ "$platform" != universal ]]; then
     tar -C "$stage/image" -czf "$output/$(archive "$platform")" "$APP_NAME.app"
     exit
 fi
+
+# The package installs for every user of the Mac, and puts the commands on their PATH.
+root=$stage/root
+mkdir -p "$root/Applications"
+ditto "$app" "$root/Applications/$APP_NAME.app"
+if [[ -n "$APP_HAS_COMMANDS" ]]; then
+    mkdir -p "$root/private/etc/paths.d"
+    echo "/Applications/$APP_NAME.app/Contents/MacOS" > "$root/private/etc/paths.d/$APP_SLUG"
+fi
+pkgbuild --analyze --root "$root" "$stage/parts.plist"
+# Otherwise the installer looks for another copy of the app on the Mac and replaces that one.
+/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/parts.plist"
+pkgbuild --root "$root" --component-plist "$stage/parts.plist" --identifier "$APP_ID" --version "$version" \
+    --install-location / "$stage/app.pkg"
+cat > "$stage/Distribution" <<DISTRIBUTION
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>$APP_NAME</title>
+    <options customize="never" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check><allowed-os-versions><os-version min="$MACOSX_DEPLOYMENT_TARGET"/></allowed-os-versions></volume-check>
+    <choices-outline><line choice="app"/></choices-outline>
+    <choice id="app" visible="false"><pkg-ref id="$APP_ID"/></choice>
+    <pkg-ref id="$APP_ID">app.pkg</pkg-ref>
+</installer-gui-script>
+DISTRIBUTION
+productbuild --distribution "$stage/Distribution" --package-path "$stage" "$output/$APP_SLUG-macos-universal.pkg"
+
 ln -s /Applications "$stage/image/Applications"
 # The disk system of a hosted Mac is sometimes busy.
 for try in 1 2 3 4; do

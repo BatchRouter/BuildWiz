@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the macOS app from its archive or disk image, and that it opens a window.
+# Checks the macOS app from its archive, or from its disk image and package, and that it opens a window.
 #   bash test.sh <version> <apple-silicon|intel|universal> <folder with the files>
 set -euo pipefail
 version=$1 platform=$2 files=$(cd -- "$3" && pwd)
@@ -46,4 +46,21 @@ cmp "$APP_ROOT/LICENSE" "$documents/LICENSE"
 swift "$here/window.swift" "$programs/$APP_WINDOW" "$stage/home"
 if [[ "$platform" != universal && -z "$APP_HAS_INSTALL_TEST" ]]; then
     bash "$here/../test-install.sh" "$version" "$files" "$archive"
+fi
+
+if [[ "$platform" == universal ]]; then
+    package=$files/$APP_SLUG-macos-universal.pkg installed=/Applications/$APP_NAME.app
+    pkgutil --expand-full "$package" "$stage/package"
+    diff -r "$stage/$APP_NAME.app" "$stage/package/app.pkg/Payload$installed"
+    # On a Mac in use, the app can be there already and sudo asks for a password.
+    if [[ -e "$installed" ]] || ! sudo -n true; then
+        echo 'Compared what is in the package, but did not install it.'
+        exit
+    fi
+    sudo installer -pkg "$package" -target /
+    codesign --verify --deep --strict "$installed"
+    for program in $APP_PROGRAMS; do [[ "$("$installed/Contents/MacOS/$program" --version)" == "$program $version" ]]; done
+    if [[ -n "$APP_HAS_COMMANDS" ]]; then /usr/libexec/path_helper -s | grep -Fq "$installed/Contents/MacOS"; fi
+    sudo rm -rf -- "/Applications/${APP_NAME:?}.app" "/etc/paths.d/${APP_SLUG:?}"
+    sudo pkgutil --forget "$APP_ID"
 fi
