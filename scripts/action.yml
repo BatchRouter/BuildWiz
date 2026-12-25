@@ -1,0 +1,7 @@
+name: Get the BuildWiz scripts
+description: Sets BUILDWIZ to this folder, from the same commit as the workflow that asks for it.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "BUILDWIZ=$GITHUB_ACTION_PATH" >> "$GITHUB_ENV"
