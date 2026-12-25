@@ -22,7 +22,9 @@ A pull request and a version tag start it. A push to `dev` or `main` does not.
 
 The same source is built once. After everything passed, the files are kept for 30 days under the id of the source tree, a hash over every file in the repository. The pull request from `dev` to `main` and the tag usually have that same tree. They then take the tested files and finish in a minute or two. When one file differs, or the files are gone, everything is built again.
 
-This leaves out one thing: a release is not tested again on machines that GitHub changed in the meantime. To do that, start the workflow by hand on the branch. It then always builds.
+An app can name its website in `packaging/app.toml`, as in `website = ["site"]`. A change there alone then takes the tested files too. The build machines delete those folders and files first, so a build fails when it needs one, for example for an icon. Name only the pages then. README and the release notes always count, because packages and releases have them.
+
+Taking tested files leaves out one thing: a release is not tested again on machines that GitHub changed in the meantime. To do that, start the workflow by hand on the branch. It then always builds.
 
 The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives only with a new version of this setup.
 
@@ -43,7 +45,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.1
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.4.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -69,6 +71,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `git-libraries` | Repositories such as `example/library` that may supply libraries. Everything else has to come from crates.io. `Cargo.toml` names a full commit of each. |
 | `commands`, `window`, `archives` | For [an app with commands](#an-app-with-commands). |
 | `appimages`, `ewz-id`, `checksums`, `[aliases]`, `linux.replaces`, `macos.app-in-archive`, `macos.each-processor`, `windows.archives`, `windows.registry-key`, `windows.shortcut-id` | For an app that was [published before](#an-app-that-was-published-before). |
+| `website` | Folders and files of the app's website, such as `["site"]`. A change in them alone [needs no new build](#when-it-builds). |
 | `leave-out` | Formats this app does not publish, by the end of their names: `[".pkg", ".rpm"]`. |
 | `more-jobs` | `true` for an app that checks the files in [more jobs of its own](#more-jobs-of-your-own) before a release. |
 | `[own]` | For [an app with packaging of its own](#an-app-with-packaging-of-its-own). |
@@ -184,7 +187,7 @@ With `preview = true` a release is marked as a prerelease on GitHub and never be
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.1
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.4.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -192,8 +195,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.4.0 -m "Say what changed" <commit on main>
-git push origin v1.4.0
+git tag -a v1.5.0 -m "Say what changed" <commit on main>
+git push origin v1.5.0
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
@@ -258,7 +261,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.3.1
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.4.0
    permissions:
      contents: write
      packages: read
