@@ -54,9 +54,9 @@ SETTINGS = {
     "macos.app-in-archive": (bool, False), "macos.each-processor": (list, False),
     "linux.comment": (str, False), "linux.categories": (str, "linux"), "linux.section": (str, False),
     "linux.needs": (list, False), "linux.build": (list, False), "linux.commands": (list, False),
-    "linux.features": (list, False), "linux.replaces": (list, False),
+    "linux.features": (list, False), "linux.replaces": (list, False), "linux.ubuntu": (str, False),
     "windows.id": (str, "windows"), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
-    "windows.archives": (str, False), "windows.registry-key": (str, False), "windows.shortcut-id": (str, False),
+    "windows.archives": (str, False), "windows.program": (str, False), "windows.ewz-program": (str, False), "windows.registry-key": (str, False), "windows.shortcut-id": (str, False),
     "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False), "test.also": (list, False),
     "test.install": (list, False), "test.files": (list, False), "test.installer-uses-network": (bool, False),
     "test.desktop-command": (str, False), "test.install-restores": (list, False),
@@ -106,11 +106,16 @@ def settings(root=ROOT):
         raise ValueError("checksums must start with SHA256SUMS")
     if set(found.get("macos.each-processor", [])) - {".dmg", ".pkg"}:
         raise ValueError('macos.each-processor can have ".dmg" and ".pkg"')
+    if found.get("linux.ubuntu", "22.04") not in ("22.04", "24.04"):
+        raise ValueError('linux.ubuntu can be "22.04" or "24.04"')
     if set(found.get("test.also", [])) - NEWEST.keys():
         raise ValueError(f"test.also can have {', '.join(NEWEST)}")
     for path in found.get("website", []):
         if Path(path).is_absolute() or not Path(path).parts or {"..", ".github", "packaging"} & set(Path(path).parts):
             raise ValueError(f"website can only have folders and files of the website, not {path}")
+    for key in "windows.program", "windows.ewz-program":
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*\.exe", found.get(key, "a.exe")):
+            raise ValueError(f"{key} must be the name of an .exe file")
     if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
         raise ValueError("test.desktop-command must start with one of the commands")
     return found
@@ -344,7 +349,7 @@ def jobs(app):
     tests, builds = {kind: [] for kind in NEWEST}, {kind: [] for kind in NEWEST}
     for system in app["systems"]:
         kind, processor = system.split("-", 1)
-        builds[kind].append({"system": kind, "kind": processor, "runner": SYSTEMS[system][0]})
+        builds[kind].append({"system": kind, "kind": processor, "runner": SYSTEMS[system][0].replace("22.04", app.get("linux.ubuntu", "22.04"))})
     for kind, (name, runner) in NEWEST.items():
         if app.get(f"test.{kind}") if own(app) else builds[kind] or kind in app.get("test.also", []):
             tests[kind] = [{"name": name, "runner": runner}]
