@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Tests, builds, packs and checks one Rust desktop app. Run it in the app's own checkout.
+
+    app.py plan                    what the workflow has to run, as GitHub outputs
+    app.py test                    formatting, lints, tests and the app's own checks
+    app.py build <system> <kind>   the program and its documents
+    app.py pack <system> <kind>    the files people download, in dist
+    app.py check <system> <kind>   opens, installs and removes those files
+    app.py all <system> <kind>     build, pack and check, for a Mac outside GitHub
+    app.py finish                  the .ewz package and SHA256SUMS
+
+Everything an app decides itself is in its packaging/app.toml. README.md lists the settings.
+"""
+
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = Path.cwd()
+# Raise it here, so the same source gives the same program until an app takes a new setup version.
+RUST = "1.101.0"
+# The oldest systems that still get updates, so the programs run on newer ones.
+SYSTEMS = {
+    "linux-x64": ("ubuntu-22.04", "x86_64-unknown-linux-gnu"),
+    "linux-arm64": ("ubuntu-22.04-arm", "aarch64-unknown-linux-gnu"),
+    "macos-apple-silicon": ("macos-15", "aarch64-apple-darwin"),
+    "macos-intel": ("macos-15-intel", "x86_64-apple-darwin"),
+    "windows-x64": ("windows-2022", "x86_64-pc-windows-msvc"),
+    "windows-arm64": ("windows-11-arm", "aarch64-pc-windows-msvc"),
+}
+# The tests run on the newest ones.
+NEWEST = {"linux": ("Linux", "ubuntu-24.04"), "windows": ("Windows", "windows-latest"), "macos": ("macOS", "macos-latest")}
+LINUX_BUILD = """build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev
+    libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev""".split()
+LINUX_PACK = """libgl1-mesa-dri libxkbcommon-x11-0 rpm squashfs-tools zsync fuse3 desktop-file-utils xvfb xauth
+    xdotool python3-gi""".split()
+# Setting: (type, needed). A name that is not here is a typing mistake.
+SETTINGS = {
+    "name": (str, True), "id": (str, True), "publisher": (str, True), "publisher-url": (str, False),
+    "summary": (str, True), "description": (str, True), "systems": (list, False), "git-libraries": (list, False),
+    "linux.comment": (str, False), "linux.categories": (str, True), "linux.section": (str, False),
+    "linux.needs": (list, False), "linux.build": (list, False),
+    "windows.id": (str, True), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
+    "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False),
+    "test.installer-uses-network": (bool, False),
+}
+
+
+def settings(root=ROOT):
+    """packaging/app.toml as one flat table, with every setting checked."""
+    found = {}
+    for key, value in tomllib.loads((root / "packaging/app.toml").read_text(encoding="utf-8")).items():
+        found |= {f"{key}.{name}": inner for name, inner in value.items()} if isinstance(value, dict) else {key: value}
+    if wrong := sorted(found.keys() - SETTINGS.keys()):
+        raise ValueError(f"packaging/app.toml has unknown settings: {', '.join(wrong)}")
+    for key, (kind, needed) in SETTINGS.items():
+        if needed and key not in found:
+            raise ValueError(f"packaging/app.toml needs {key}")
+        if key in found and not isinstance(found[key], kind):
+            raise ValueError(f"{key} in packaging/app.toml must be a {kind.__name__}")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", found["name"]):
+        raise ValueError("name can have letters and digits only, because file names come from it")
+    if not re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+){2,}", found["id"]):
+        raise ValueError("id must look like com.example.App")
+    if not re.fullmatch(r"[^<>\n]+ <[^<>\s]+@[^<>\s]+>", found["publisher"]):
+        raise ValueError("publisher must look like Example <hello@example.com>")
+    if not re.fullmatch(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", found["windows.id"]):
+        raise ValueError("windows.id must be a GUID in capitals, without braces")
+    if unknown := set(found.setdefault("systems", list(SYSTEMS))) - SYSTEMS.keys():
+        raise ValueError(f"unknown systems: {', '.join(sorted(unknown))}")
+    return found
+
+
+def cargo(root=ROOT):
+    return tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+
+
+def repository(root=ROOT):
+    """Where the releases are, from Cargo.toml."""
+    address = cargo(root).get("repository", "").removesuffix("/").removesuffix(".git")
+    if not re.fullmatch(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+", address):
+        raise ValueError("Cargo.toml needs repository, with the address on GitHub")
+    return address
+
+
+def version(root=ROOT):
+    number = cargo(root)["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", number):
+        raise ValueError(f"{number} is not a version like 1.2.3")
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ["GITHUB_REF_NAME"] != f"v{number}":
+        raise ValueError(f"The tag {os.environ['GITHUB_REF_NAME']} is not version {number}")
+    return number
+
+
+def environment(app, number):
+    """What the scripts for each system read."""
+    slug = app["name"].lower()
+    return {
+        "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
+        "APP_ID": app["id"], "APP_REPOSITORY": repository(), "APP_LICENSE": cargo()["license"],
+        "APP_MAINTAINER": app["publisher"], "APP_PUBLISHER": app["publisher"].split(" <")[0],
+        "APP_PUBLISHER_URL": app.get("publisher-url", repository()),
+        "APP_GIT_LIBRARIES": " ".join(app.get("git-libraries", [])),
+        "APP_SUMMARY": app["summary"], "APP_DESCRIPTION": app["description"].strip(),
+        "APP_COMMENT": app.get("linux.comment", app["summary"]), "APP_CATEGORIES": app["linux.categories"],
+        "APP_SECTION": app.get("linux.section", "utils"),
+        "APP_NEEDS": "".join(f"{name}, " for name in app.get("linux.needs", [])),
+        "APP_GUID": app["windows.id"], "APP_AFTER_INSTALL": app.get("windows.after-install", ""),
+        "APP_AFTER_INSTALL_TEXT": app.get("windows.after-install-text", ""),
+        "APP_INSTALLER_USES_NETWORK": "1" if app.get("test.installer-uses-network") else "",
+        "MACOSX_DEPLOYMENT_TARGET": "11.0", "RUSTUP_TOOLCHAIN": RUST, "CARGO_TERM_COLOR": "always",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+def files(app):
+    """Every file the systems of an app give, without install scripts, .ewz and SHA256SUMS."""
+    slug, found = app["name"].lower(), set()
+    for system in app["systems"]:
+        endings = {"linux": (".tar.gz", ".AppImage", ".AppImage.zsync", ".deb", ".rpm"), "macos": (".tar.gz",),
+                   "windows": (".zip", "-setup.exe")}[system.split("-")[0]]
+        found |= {f"{slug}-{system}{ending}" for ending in endings}
+    if universal(app):
+        found.add(f"{slug}-macos-universal.dmg")
+    return found
+
+
+def universal(app):
+    return {"macos-apple-silicon", "macos-intel"} <= set(app["systems"])
+
+
+def run(*words, **more):
+    print("+", shlex.join(map(str, words)), flush=True)
+    subprocess.run(words, check=True, **more)
+
+
+def bash(script, *words):
+    run("bash", HERE / script, *words)
+
+
+def powershell(script, *words):
+    run("pwsh", "-NoProfile", "-File", HERE / script, *words)
+
+
+def apt(*packages):
+    run("sudo", "apt-get", "update", "-qq")
+    run("sudo", "apt-get", "install", "-y", "--no-install-recommends", *packages)
+
+
+def rust(*more):
+    run("rustup", "toolchain", "install", RUST, "--profile", "minimal", *more)
+
+
+def passed_run(tree):
+    """The run whose tested files came from exactly this source, or nothing.
+
+    A release pull request and its tag hold the same source as the change before them, so they take
+    those files. A fork can upload a file with the same name, but not from a branch of ours.
+    """
+    if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        return ""  # Started by hand: build it again.
+    answer = subprocess.run(
+        ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts?name=release-{tree}&per_page=100"],
+        check=True, capture_output=True, text=True).stdout
+    for artifact in json.loads(answer)["artifacts"]:
+        source = artifact["workflow_run"]
+        if not artifact["expired"] and source["head_repository_id"] == source["repository_id"]:
+            return str(source["id"])
+    return ""
+
+
+def jobs(app):
+    """The test and build jobs of an app, for each kind of system."""
+    tests, builds = {kind: [] for kind in NEWEST}, {kind: [] for kind in NEWEST}
+    for system in app["systems"]:
+        kind, processor = system.split("-", 1)
+        tests[kind] = [{"name": NEWEST[kind][0], "runner": NEWEST[kind][1]}]
+        builds[kind].append({"system": kind, "kind": processor, "runner": SYSTEMS[system][0]})
+    return tests, builds
+
+
+def plan(app):
+    version()
+    tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True).stdout.strip()
+    tests, builds = jobs(app)
+    outputs = {
+        "test": json.dumps(tests["linux"] + tests["windows"]), "build": json.dumps(builds["linux"] + builds["windows"]),
+        "mac-test": json.dumps(tests["macos"]), "mac-build": json.dumps(builds["macos"]),
+        "universal": json.dumps(universal(app)), "tree": tree, "passed": passed_run(tree),
+    }
+    return "".join(f"{key}={value}\n" for key, value in outputs.items())
+
+
+def test(app):
+    kind = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}[platform.system()]
+    if kind == "linux":
+        apt(*LINUX_BUILD, *app.get("linux.build", []))
+    rust("--component", "rustfmt", "--component", "clippy")
+    run("cargo", "fmt", "--all", "--", "--check")
+    run("cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings")
+    run("cargo", "test", "--locked")
+    for command in app.get(f"test.{kind}", []):
+        words = shlex.split(command)
+        run(*([sys.executable] if words[0] == "python3" else words[:1]), *words[1:], timeout=600)
+
+
+def program(app, system, kind):
+    ending = ".exe" if system == "windows" else ""
+    return ROOT / "target" / SYSTEMS[f"{system}-{kind}"][1] / "release" / (app["name"].lower() + ending)
+
+
+def build(app, system, kind):
+    target = SYSTEMS[f"{system}-{kind}"][1]
+    if system == "linux":
+        apt(*LINUX_BUILD, *LINUX_PACK, *app.get("linux.build", []))
+    rust("--target", target)
+    more = {}
+    if system == "windows":  # The program then needs no separate Visual C++ runtime.
+        more["env"] = os.environ | {"RUSTFLAGS": "-C target-feature=+crt-static"}
+    run("cargo", "build", "--locked", "--release", "--target", target, **more)
+    run(sys.executable, "-B", HERE / "notices.py", target, "target/documents")
+
+
+def pack(app, system, kind):
+    number = os.environ["APP_VERSION"]
+    if system == "windows":
+        powershell("windows/package.ps1", "-Architecture", kind, "-Program", program(app, system, kind),
+                   "-Documents", "target/documents", "-Output", "dist")
+    elif kind == "universal":
+        bash("macos/package.sh", number, kind, "dist")
+    else:
+        bash(f"{system}/package.sh", number, kind, program(app, system, kind), "target/documents", "dist")
+
+
+def check(app, system, kind):
+    if system == "windows":
+        powershell("windows/test.ps1", "-Architecture", kind, "-Files", "dist")
+    else:
+        bash(f"{system}/test.sh", os.environ["APP_VERSION"], kind, "dist")
+
+
+def main():
+    command, *rest = sys.argv[1:] or [""]
+    commands = {"build": [build], "pack": [pack], "check": [check], "all": [build, pack, check]}
+    try:
+        app = settings()
+        if command == "plan" and not rest:
+            sys.stdout.write(plan(app))
+            return
+        os.environ.update(environment(app, version()))
+        if command == "test" and not rest:
+            test(app)
+        elif command == "finish" and not rest:
+            run(sys.executable, "-B", HERE / "files.py")
+        elif command in commands and len(rest) == 2 and "-".join(rest) in {*app["systems"], "macos-universal"}:
+            for step in commands[command]:
+                step(app, *rest)
+        else:
+            sys.exit(__doc__)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"::error::{error}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,33 @@
+name: Checks
+
+on:
+  pull_request:
+    branches: [dev, test, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s scripts
+      - run: shellcheck -S warning scripts/*.sh scripts/*/*.sh
+      - name: Every PowerShell script can be read
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem scripts -Recurse -Filter *.ps1) {
+              $errors = $null
+              [void][Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors)
+              if ($errors) { throw "$($script.Name): $errors" }
+          }
