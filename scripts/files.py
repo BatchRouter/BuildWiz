@@ -19,6 +19,11 @@ LIST = "SHA256SUMS"
 SCRIPTS = ("install.sh", "install.ps1")
 
 
+def script(name, root=setup.ROOT):
+    """An install script of the app."""
+    return next(path for path in (root / name, root / "scripts" / name) if path.is_file())
+
+
 def problems(app, version, dist, root):
     """What is missing from the release or its documents, and what is too much."""
     found = {path.name for path in dist.iterdir()}
@@ -38,7 +43,7 @@ def problems(app, version, dist, root):
 def main():
     app, version, dist, root = setup.settings(), os.environ["APP_VERSION"], Path("dist").resolve(), Path.cwd()
     for name in SCRIPTS:
-        shutil.copyfile(next(path for path in (root / name, root / "scripts" / name) if path.is_file()), dist / name)
+        shutil.copyfile(script(name, root), dist / name)
     if app.get("mcpb"):
         mcpb.make(app, version, dist)
     if not setup.left_out(app, ".ewz"):

@@ -4,6 +4,8 @@
 set -euo pipefail
 version=$1 platform=$2 files=$(cd -- "$3" && pwd)
 here=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/version.sh
+source "$here/../version.sh"
 stage=$(mktemp -d)
 mounted=
 cleanup() {
@@ -41,7 +43,7 @@ else
     [[ "$(plutil -extract CFBundleExecutable raw -o - "$contents/Info.plist")" == "$APP_WINDOW" ]]
     cmp "$APP_ROOT/assets/$APP_SLUG.icns" "$documents/$APP_SLUG.icns"
 fi
-for program in $APP_PROGRAMS; do [[ "$("$programs/$program" --version)" == "$program $version" ]]; done
+for program in $APP_PROGRAMS; do right_version "$program" "$programs/$program"; done
 cmp "$APP_ROOT/LICENSE" "$documents/LICENSE"
 swift "$here/window.swift" "$programs/$APP_WINDOW" "$stage/home"
 if [[ "$platform" != universal && -z "$APP_HAS_INSTALL_TEST" ]]; then
@@ -59,7 +61,7 @@ if [[ "$platform" == universal ]]; then
     fi
     sudo installer -pkg "$package" -target /
     codesign --verify --deep --strict "$installed"
-    for program in $APP_PROGRAMS; do [[ "$("$installed/Contents/MacOS/$program" --version)" == "$program $version" ]]; done
+    for program in $APP_PROGRAMS; do right_version "$program" "$installed/Contents/MacOS/$program"; done
     if [[ -n "$APP_HAS_COMMANDS" ]]; then /usr/libexec/path_helper -s | grep -Fq "$installed/Contents/MacOS"; fi
     sudo rm -rf -- "/Applications/${APP_NAME:?}.app" "/etc/paths.d/${APP_SLUG:?}"
     sudo pkgutil --forget "$APP_ID"

@@ -27,7 +27,7 @@ function Assert-Programs([string] $Folder) {
     foreach ($program in $programs) {
         # The pipeline makes PowerShell wait for a program that has a window.
         $says = (& (Join-Path $Folder "$program.exe") --version | Out-String).Trim()
-        if ($says -ne "$program $version") { throw "$program in $Folder says '$says'." }
+        if ($says -notin "$program $version", "$name $version") { throw "$program in $Folder says '$says'." }
     }
 }
 

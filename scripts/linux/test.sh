@@ -4,10 +4,12 @@
 set -euo pipefail
 version=$1 arch=$2 files=$(realpath "$3")
 here=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/version.sh
+source "$here/../version.sh"
 icon=/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg
 
 installed() {
-    for program in $APP_PROGRAMS; do [[ "$("/usr/bin/$program" --version)" == "$program $version" ]]; done
+    for program in $APP_PROGRAMS; do right_version "$program" "/usr/bin/$program"; done
     desktop-file-validate "/usr/share/applications/$APP_ID.desktop"
     cmp "$APP_ROOT/assets/$APP_SLUG.svg" "$icon"
     test -s "/usr/share/doc/$APP_SLUG/THIRD-PARTY-NOTICES.txt"

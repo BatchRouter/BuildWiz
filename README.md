@@ -43,13 +43,13 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.0.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.1.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
    ```
 3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. The install scripts can also be in `scripts/`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
-4. Link every file in `README.md` and in `docs/releases/<version>.md`. The build names each link that is missing.
+4. Link every file in `README.md` and in `docs/releases/<version>.md`. `python3 ../BuildWiz/scripts/app.py downloads` in the app's checkout prints a table with all of them. The build names each link that is missing.
 5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
 
 `<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. The program is called `<name>` in small letters.
@@ -78,8 +78,10 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `linux.build` | Ubuntu packages the build needs besides the usual ones. |
 | `windows.id` | A new GUID in capitals. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
-| `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`. |
-| `test.install` | The app's own checks of its install scripts, which then replace the ones here. `{archive}` and `{target}` stand for the archive and its Rust target. |
+| `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`, which runs once for each kind of system. |
+| `test.linux-x64`, and so on | More commands to run after the packages for one system are checked, on the computer that made them. |
+| `test.install` | The app's own checks of its install scripts on every system, which then replace the ones here. `{archive}` and `{target}` stand for the archive and its Rust target. |
+| `test.desktop-command`, `test.install-restores` | For [an app with commands](#an-app-with-commands). |
 | `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
 
 An app can have `packaging/check-install.sh` and `packaging/check-install.ps1` to check more after an install. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
@@ -94,12 +96,14 @@ window = "hashwiz-desktop"
 archives = "hashwiz-{version}-{target}"
 
 [test]
-install = ["python3 packaging/test_install.py --target {target} {archive}"]
+desktop-command = "hwz desktop"
 ```
 
-- `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml` and prints its own name and the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup and the macOS `.pkg` put their folder on the `PATH`, and the AppImage runs them by name.
+- `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml`, and prints its own name or `<name>` with the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup and the macOS `.pkg` put their folder on the `PATH`, and the AppImage runs them by name.
 - `window` names the program that the app menu starts, when that is not `<name>`. A program of its own can use `windows_subsystem = "windows"`, so Windows opens no terminal behind the window.
 - `archives` keeps the old names of the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`.
+- `test.desktop-command` is the command that opens the window. Set it when `install.sh` and `install.ps1` take a version tag and put the commands in place without a menu entry. [check_commands.py](scripts/check_commands.py) then checks the archive and those scripts.
+- `test.install-restores` names the systems, `linux`, `macos` or `windows`, where the install script puts every command back when it could not replace one of them.
 
 With `commands`, the macOS archives hold the programs side by side, so an install script can take them out. The `.app` is in the `.dmg`, the `.pkg` and the `.ewz`.
 
@@ -116,7 +120,7 @@ With `preview = true` a release is marked as a prerelease on GitHub and never be
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.0.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.1.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -124,8 +128,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.1.0 -m "Say what changed" <commit on main>
-git push origin v1.1.0
+git tag -a v1.2.0 -m "Say what changed" <commit on main>
+git push origin v1.2.0
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.

@@ -3,6 +3,7 @@ import json
 import os
 import plistlib
 import sys
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -13,6 +14,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app
+import check_commands
+import downloads
 import ewz
 import files
 import mcpb
@@ -56,6 +59,7 @@ class AppTest(unittest.TestCase):
             'window = "../tw"\n' + SETTINGS: "not a program name",
             'archives = "testwiz-{version}"\n' + SETTINGS: "with {target} in it",
             'archives = "a/{target}"\n' + SETTINGS: "with {target} in it",
+            SETTINGS + '\n[test]\ndesktop-command = "tw desktop"\n': "one of the commands",
             'leave-out = "pkg"\n' + SETTINGS: "must be a list",
             'preview = "yes"\n' + SETTINGS: "preview in .* must be",
         }.items():
@@ -118,6 +122,49 @@ class AppTest(unittest.TestCase):
         plist = plistlib.loads((contents / "Info.plist").read_bytes())
         self.assertEqual((plist["CFBundleExecutable"], plist["CFBundleIdentifier"], plist["CFBundleShortVersionString"]),
                          ("testwiz-desktop", "com.example.TestWiz", "1.2.3"))
+
+    def test_the_table_links_every_file(self):
+        self.write('mcpb = "packaging/mcpb"\n' + SETTINGS)
+        settings = app.settings(self.root)
+        with patch.object(app, "version", return_value="1.2.3"):
+            table = downloads.table(settings, "1.2.3", "https://github.com/example/testwiz")
+            (self.root / "docs/releases").mkdir(parents=True)
+            for guide in "README.md", "docs/releases/1.2.3.md":
+                (self.root / guide).write_text(table)
+            (self.root / "dist").mkdir()
+            for name in app.files(settings) | {*files.SCRIPTS, files.LIST}:
+                (self.root / "dist" / name).write_text("x")
+            self.assertEqual(files.problems(settings, "1.2.3", self.root / "dist", self.root), [])
+            self.assertLess(table.index(".ewz)"), table.index("-setup.exe"))
+            left = downloads.table({**settings, "leave-out": [".deb", ".rpm"]}, "1.2.3", "https://github.com/example/testwiz")
+        self.assertNotIn(".deb", left)
+        self.assertIn("| Linux x64 |  | [AppImage]", left)
+
+    def test_a_portable_archive_has_the_right_programs(self):
+        linux = b"\x7fELF\x02\x01" + bytes(12)
+        windows = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0"
+        right = {"x86_64-unknown-linux-gnu": linux + b"\x3e\x00", "aarch64-unknown-linux-gnu": linux + b"\xb7\x00",
+                 "x86_64-pc-windows-msvc": windows + b"\x64\x86", "aarch64-pc-windows-msvc": windows + b"\x64\xaa",
+                 "x86_64-apple-darwin": struct.pack("<II", 0xFEEDFACF, 0x01000007),
+                 "aarch64-apple-darwin": struct.pack("<II", 0xFEEDFACF, 0x0100000C)}
+        for target in right:
+            self.assertEqual([other for other in right if check_commands.fits(right[other], target)], [target])
+        path, documents = self.root / "tw.tar.gz", {"LICENSE": b"license", "THIRD-PARTY-NOTICES.txt": b"notices"}
+        target = "x86_64-unknown-linux-gnu"
+
+        def found(mode=0o755, **more):
+            with tarfile.open(path, "w:gz") as file:
+                for name, body in {"tw": right[target], **documents, **more}.items():
+                    member = tarfile.TarInfo(name)
+                    member.size, member.mode = len(body), mode
+                    file.addfile(member, io.BytesIO(body))
+            return check_commands.content(path, {"tw"}, target)
+
+        self.assertEqual(found()["LICENSE"], b"license")
+        for message, wrong in {"cannot run": {"mode": 0o644}, "is not for": {"tw": right["aarch64-apple-darwin"]},
+                               "empty file: more": {"more": b""}, "folder": {"a/b": b"x"}}.items():
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                found(**wrong)
 
     def test_a_format_can_be_left_out(self):
         self.write('leave-out = [".AppImage", ".pkg", ".ewz"]\n' + SETTINGS)

@@ -6,13 +6,15 @@ version=$1 arch=$2 programs=$(realpath "$3") documents=$(realpath "$4")
 mkdir -p "$5"
 output=$(realpath "$5")
 here=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/version.sh
+source "$here/../version.sh"
 icon=$APP_ROOT/assets/$APP_SLUG.svg
 case "$arch" in
     x64) deb_arch=amd64 rpm_arch=x86_64 ;;
     arm64) deb_arch=arm64 rpm_arch=aarch64 ;;
     *) echo "Unknown architecture: $arch" >&2; exit 2 ;;
 esac
-for program in $APP_PROGRAMS; do [[ "$("$programs/$program" --version)" == "$program $version" ]]; done
+for program in $APP_PROGRAMS; do right_version "$program" "$programs/$program"; done
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 entry=$stage/$APP_ID.desktop

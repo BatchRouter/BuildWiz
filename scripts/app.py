@@ -2,6 +2,7 @@
 """Tests, builds, packs and checks one Rust desktop app. Run it in the app's own checkout.
 
     app.py plan                    what the workflow has to run, as GitHub outputs
+    app.py downloads               the table with every file, for README.md and the release notes
     app.py test                    formatting, lints, tests and the app's own checks
     app.py build <system> <kind>   the program and its documents
     app.py pack <system> <kind>    the files people download, in dist
@@ -52,7 +53,8 @@ SETTINGS = {
     "linux.needs": (list, False), "linux.build": (list, False),
     "windows.id": (str, True), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
     "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False),
-    "test.installer-uses-network": (bool, False), "test.install": (list, False),
+    **{f"test.{system}": (list, False) for system in SYSTEMS}, "test.install": (list, False),
+    "test.installer-uses-network": (bool, False), "test.desktop-command": (str, False), "test.install-restores": (list, False),
 }
 
 
@@ -81,6 +83,8 @@ def settings(root=ROOT):
             raise ValueError(f"{program} is not a program name in small letters")
     if not re.fullmatch(r"([A-Za-z0-9._-]|\{version\})*\{target\}([A-Za-z0-9._-]|\{version\})*", found.get("archives", "{target}")):
         raise ValueError("archives must be a file name with {target} in it, and {version} when you want that")
+    if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
+        raise ValueError("test.desktop-command must start with one of the commands")
     if unknown := set(found.setdefault("systems", list(SYSTEMS))) - SYSTEMS.keys():
         raise ValueError(f"unknown systems: {', '.join(sorted(unknown))}")
     return found
@@ -145,7 +149,7 @@ def environment(app, number):
         "APP_GUID": app["windows.id"], "APP_AFTER_INSTALL": app.get("windows.after-install", ""),
         "APP_AFTER_INSTALL_TEXT": app.get("windows.after-install-text", ""),
         "APP_INSTALLER_USES_NETWORK": "1" if app.get("test.installer-uses-network") else "",
-        "APP_HAS_INSTALL_TEST": "1" if app.get("test.install") else "",
+        "APP_HAS_INSTALL_TEST": "1" if app.get("test.install") or app.get("test.desktop-command") else "",
         "MACOSX_DEPLOYMENT_TARGET": "11.0", "RUSTUP_TOOLCHAIN": RUST, "CARGO_TERM_COLOR": "always",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
@@ -294,7 +298,9 @@ def check(app, system, kind):
         bash(f"{system}/test.sh", os.environ["APP_VERSION"], kind, "dist")
     if kind != "universal":
         name = f"{system}-{kind}"
-        own_checks(app.get("test.install", []), target=SYSTEMS[name][1],
+        if app.get("test.desktop-command"):
+            run(sys.executable, "-B", HERE / "check_commands.py", name)
+        own_checks(app.get("test.install", []) + app.get(f"test.{name}", []), target=SYSTEMS[name][1],
                    archive=str(Path("dist", archive(app, name))))
 
 
@@ -305,6 +311,9 @@ def main():
         app = settings()
         if command == "plan" and not rest:
             sys.stdout.write(plan(app))
+            return
+        if command == "downloads" and not rest:
+            subprocess.run([sys.executable, "-B", HERE / "downloads.py"], check=True)
             return
         os.environ.update(environment(app, version()))
         if command == "test" and not rest:
