@@ -6,8 +6,9 @@ stage=$(mktemp -d)
 # The app can still be saving a file while it ends.
 trap 'rm -rf -- "$stage" 2>/dev/null || { sleep 3; rm -rf -- "$stage"; }' EXIT
 mkdir -m 700 "$stage/runtime"
+# A number of its own, because a display from the check before can still be going away and take this one with it.
 env -u WAYLAND_DISPLAY HOME="$stage" XDG_RUNTIME_DIR="$stage/runtime" LIBGL_ALWAYS_SOFTWARE=1 \
-    xvfb-run -a bash -se -- "$@" <<'LAUNCH'
+    xvfb-run -a -n $((100 + RANDOM)) bash -se -- "$@" <<'LAUNCH'
 title=$1
 shift
 "$@" &
