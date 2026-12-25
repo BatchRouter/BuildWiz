@@ -114,6 +114,27 @@ install = ["cargo test --locked --release --target {target}"]
 
 With `commands`, the macOS archives hold the programs side by side, so an install script can take them out. The `.app` is in the `.dmg`, the `.pkg` and the `.ewz`.
 
+### More jobs of your own
+
+A job with `needs: app` runs after everything here passed. Two outputs tell it where the finished files are:
+
+```yaml
+  more:
+    needs: app
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.app.outputs.files }}
+          path: dist
+          run-id: ${{ needs.app.outputs.run }}
+          github-token: ${{ github.token }}
+```
+
+`needs.app.outputs.run` is another run than this one when the same source passed before. On a version tag the release is published by then.
+
 ### An app that was published before
 
 People, install scripts and other tools know the names of files that are out already, so an app can keep them:
