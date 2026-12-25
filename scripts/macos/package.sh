@@ -2,7 +2,7 @@
 # Makes the macOS app, its archive, its disk image and its installer package. app.py runs it.
 #   bash package.sh <version> <apple-silicon|intel> <folder with the programs> <documents> <output folder>
 #   bash package.sh <version> universal <folder with both archives>
-# The archive holds the app, or the programs themselves for an app with commands.
+# The archive holds the app, or the programs themselves for most apps with commands.
 # The app has a local signature only. Apple has not checked it.
 set -euo pipefail
 version=$1 platform=$2
@@ -41,7 +41,7 @@ if [[ "$platform" == universal ]]; then
     for half in apple-silicon intel; do
         mkdir "$stage/$half"
         tar -xzf "$output/$(archive "$half")" -C "$stage/$half"
-        if [[ -n "$APP_HAS_COMMANDS" ]]; then make_app "$stage/$half" "$stage/$half" "$stage/$half/$APP_NAME.app"; fi
+        if [[ -n "$APP_HAS_FLAT_ARCHIVES" ]]; then make_app "$stage/$half" "$stage/$half" "$stage/$half/$APP_NAME.app"; fi
     done
     ditto "$stage/apple-silicon/$APP_NAME.app" "$app"
     for program in $APP_PROGRAMS; do
@@ -58,7 +58,7 @@ if [[ "$platform" == universal ]]; then
 else
     mkdir -p "$5"
     output=$(cd -- "$5" && pwd)
-    if [[ -n "$APP_HAS_COMMANDS" ]]; then
+    if [[ -n "$APP_HAS_FLAT_ARCHIVES" ]]; then
         copy "$3" "$4" "$stage/flat" "$stage/flat"
         for program in $APP_PROGRAMS; do sign "$stage/flat/$program"; done
         (cd "$stage/flat" && tar -czf "$output/$(archive "$platform")" *)

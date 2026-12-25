@@ -66,19 +66,22 @@ def fits(program, target):
     return program.startswith(struct.pack("<II", 0xFEEDFACF, 0x0100000C if arm else 0x01000007))
 
 
-def content(path, programs, target):
-    """What is in the archive: the programs and their documents, without folders."""
+def content(path, programs, target, bundle=None):
+    """What is in the archive: the programs and their documents, without folders or in an .app."""
     if path.suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
             found = {entry.filename: archive.read(entry) for entry in archive.infolist()}
     else:
         with tarfile.open(path) as archive:
-            entries = archive.getmembers()
+            entries = [entry for entry in archive.getmembers() if not (bundle and entry.isdir())]
             if any(not entry.isfile() for entry in entries):
                 raise ValueError(f"{path.name} can only have files")
-            if any(stat.S_IMODE(entry.mode) != 0o755 for entry in entries if entry.name in programs):
+            if any(stat.S_IMODE(entry.mode) != 0o755 for entry in entries if entry.name.split("/")[-1] in programs):
                 raise ValueError(f"A program in {path.name} cannot run")
             found = {entry.name: archive.extractfile(entry).read() for entry in entries}
+    if bundle:  # macos/test.sh checks the rest of the .app.
+        inside = {name.removeprefix(f"{bundle}/Contents/"): body for name, body in found.items()}
+        found = {name.split("/")[1]: body for name, body in inside.items() if name.startswith(("MacOS/", "Resources/"))}
     if missing := {*programs, "LICENSE", "THIRD-PARTY-NOTICES.txt"} - found.keys():
         raise ValueError(f"{path.name} does not have {', '.join(sorted(missing))}")
     if wrong := sorted(name for name, body in found.items() if "/" in name or "\\" in name or not body):
@@ -111,7 +114,9 @@ def install(app, system, work, inside):
         for tool, text in ("curl", CURL), ("mv", MOVE):
             (work / tool).write_text(text, encoding="ascii")
             (work / tool).chmod(0o755)
-        env |= {"PATH": f"{work}{os.pathsep}{env['PATH']}", "XDG_BIN_HOME": str(place), "TEST_MOVE": shutil.which("mv")}
+        env |= {"PATH": f"{work}{os.pathsep}{env['PATH']}", "XDG_BIN_HOME": str(place), "HOME": str(work),
+                "TEST_MOVE": shutil.which("mv")}
+        env.pop("XDG_DATA_HOME", None)
         command = ["sh", str(files.script("install.sh")), tag]
     commands = {f"{program}{ending}": inside[f"{program}{ending}"] for program in setup.programs(app)
                 if program != app.get("window")}
@@ -128,6 +133,8 @@ def install(app, system, work, inside):
             break
         for program in commands:
             (place / program).write_bytes(b"old version")
+    if kind != "windows" and Path("packaging/check-install.sh").is_file():
+        subprocess.run(["bash", "packaging/check-install.sh", place / first, work], check=True, timeout=120)
     if kind == "linux":
         subprocess.run(["bash", setup.HERE / "linux/window.sh", f"^{app['name']}$", place / first, *more], check=True, timeout=120)
 
@@ -151,7 +158,8 @@ def main(system):
     app, target = setup.settings(), setup.SYSTEMS[system][1]
     ending = ".exe" if system.startswith("windows") else ""
     programs = {f"{program}{ending}" for program in setup.programs(app)}
-    inside = content(Path("dist", setup.archive(app, system)), programs, target)
+    bundle = f"{app['name']}.app" if system.startswith("macos") and not setup.flat(app) else None
+    inside = content(Path("dist", setup.archive(app, system)), programs, target, bundle)
     if inside["LICENSE"].replace(b"\r\n", b"\n") != Path("LICENSE").read_bytes().replace(b"\r\n", b"\n"):
         raise ValueError("The archive has another license than the repository")
     # Windows writes the long form of a path in a shortcut, and RUNNER~1 is a short one.

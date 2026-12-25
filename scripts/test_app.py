@@ -166,6 +166,28 @@ class AppTest(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 found(**wrong)
 
+    def test_an_app_keeps_its_older_names(self):
+        self.write('commands = ["tw"]\newz-id = "com.example.other"\narchives = "testwiz-{version}-{target}"\n'
+                   'appimages = "testwiz-{version}-{target}"\n' + SETTINGS + "[macos]\napp-in-archive = true\n")
+        found = app.settings(self.root)
+        with patch.object(app, "version", return_value="1.2.3"), patch.object(app, "ROOT", self.root):
+            self.assertLessEqual({"testwiz-1.2.3-x86_64-unknown-linux-gnu.AppImage", "testwiz-1.2.3-aarch64-unknown-linux-gnu.AppImage.zsync",
+                                  "testwiz-linux-x64.deb"}, app.files(found))
+            recipe, work = self.recipe(found, linux=["testwiz", "tw"], windows=["testwiz.exe", "tw.exe"],
+                                       macos=["TestWiz.app/Contents/MacOS/testwiz", "TestWiz.app/Contents/MacOS/tw"])
+        self.assertEqual(recipe["id"], "com.example.other")
+        self.assertEqual({path.name for path in (work / "macos-x64").iterdir()}, {"TestWiz.app", "ewz-cli"})
+        self.assertEqual((work / "macos-x64/ewz-cli").read_text(), "TestWiz.app/Contents/MacOS/tw")
+        path = self.root / "tw.tar.gz"
+        with tarfile.open(path, "w:gz") as file:
+            for name, body in {"MacOS/tw": struct.pack("<II", 0xFEEDFACF, 0x01000007), "Resources/LICENSE": b"license",
+                               "Resources/THIRD-PARTY-NOTICES.txt": b"notices", "Info.plist": b"plist"}.items():
+                member = tarfile.TarInfo(f"TestWiz.app/Contents/{name}")
+                member.size, member.mode = len(body), 0o755
+                file.addfile(member, io.BytesIO(body))
+        inside = check_commands.content(path, {"tw"}, "x86_64-apple-darwin", "TestWiz.app")
+        self.assertEqual(inside.keys(), {"tw", "LICENSE", "THIRD-PARTY-NOTICES.txt"})
+
     def test_a_format_can_be_left_out(self):
         self.write('leave-out = [".AppImage", ".pkg", ".ewz"]\n' + SETTINGS)
         found = app.settings(self.root)

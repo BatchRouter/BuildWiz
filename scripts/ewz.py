@@ -42,11 +42,11 @@ def exewiz(folder):
 
 def add_commands(app, version, folder, system):
     """ExeWiz looks for ewz-cli when someone uses a package in a terminal, and opens only an .app on a Mac."""
-    ending = ".exe" * system.startswith("windows")
+    ending, contents = ".exe" * system.startswith("windows"), folder / f"{app['name']}.app/Contents"
     files = list(folder.iterdir())
-    shutil.copy(folder / (app["commands"][0] + ending), folder / f"ewz-cli{ending}")
-    if system.startswith("macos"):
-        contents = folder / f"{app['name']}.app/Contents"
+    programs = contents / "MacOS" if system.startswith("macos") and not setup.flat(app) else folder
+    shutil.copy(programs / (app["commands"][0] + ending), folder / f"ewz-cli{ending}")
+    if system.startswith("macos") and setup.flat(app):
         for name in ("MacOS", "Resources"):
             (contents / name).mkdir(parents=True)
         for file in files:
@@ -73,7 +73,7 @@ def recipe(app, version, dist, work):
             add_commands(app, version, work / target, system)
         entry = f"{app['name']}.app" if system.startswith("macos") else setup.window(app) + ".exe" * windows
         sources.append({"target": target, "root": target, "entry": entry})
-    return {"id": app["id"].lower(), "name": app["name"], "version": version, "mode": "install", "sources": sources}
+    return {"id": app.get("ewz-id", app["id"].lower()), "name": app["name"], "version": version, "mode": "install", "sources": sources}
 
 
 def make(app, version, dist):

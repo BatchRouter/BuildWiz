@@ -15,7 +15,8 @@ installed() {
     test -s "/usr/share/doc/$APP_SLUG/THIRD-PARTY-NOTICES.txt"
 }
 
-bash "$here/test-appimage.sh" "$files/$APP_SLUG-linux-$arch.AppImage" "$version" "^$APP_NAME\$"
+appimage=APP_APPIMAGE_$arch
+bash "$here/test-appimage.sh" "$files/${!appimage}" "$version" "^$APP_NAME\$"
 
 sudo apt-get install -y --no-install-recommends "$files/$APP_SLUG-linux-$arch.deb"
 installed

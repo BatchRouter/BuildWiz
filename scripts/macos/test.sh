@@ -31,7 +31,7 @@ else
     tar -xzf "$files/$archive" -C "$stage"
 fi
 
-if [[ "$platform" != universal && -n "$APP_HAS_COMMANDS" ]]; then
+if [[ "$platform" != universal && -n "$APP_HAS_FLAT_ARCHIVES" ]]; then
     programs=$stage documents=$stage
     for program in $APP_PROGRAMS; do codesign --verify --strict "$programs/$program"; done
 else

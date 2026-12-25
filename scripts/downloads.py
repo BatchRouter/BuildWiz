@@ -25,7 +25,7 @@ def table(app, version, repository):
     for system in "linux-x64", "linux-arm64":
         if system in app["systems"]:
             rows.append((NAMES[system], links(("DEB", f"{slug}-{system}.deb"), ("RPM", f"{slug}-{system}.rpm")),
-                         links(("AppImage", f"{slug}-{system}.AppImage"), ("tar.gz", setup.archive(app, system)))))
+                         links(("AppImage", setup.appimage(app, system)), ("tar.gz", setup.archive(app, system)))))
     bundle = f"{slug}-{version}.mcpb"
     rows.append(("AI clients that open MCP bundles", links((bundle, bundle)), ""))
     lines = ["| System | Installer | Without installing |", "| --- | --- | --- |"]

@@ -48,7 +48,8 @@ SETTINGS = {
     "name": (str, True), "id": (str, True), "publisher": (str, True), "publisher-url": (str, False),
     "summary": (str, True), "description": (str, True), "systems": (list, False), "git-libraries": (list, False),
     "commands": (list, False), "window": (str, False), "archives": (str, False), "preview": (bool, False),
-    "mcpb": (str, False), "leave-out": (list, False),
+    "appimages": (str, False), "mcpb": (str, False), "leave-out": (list, False), "ewz-id": (str, False),
+    "macos.app-in-archive": (bool, False),
     "linux.comment": (str, False), "linux.categories": (str, True), "linux.section": (str, False),
     "linux.needs": (list, False), "linux.build": (list, False),
     "windows.id": (str, True), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
@@ -81,8 +82,9 @@ def settings(root=ROOT):
     for program in programs(found):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", program):
             raise ValueError(f"{program} is not a program name in small letters")
-    if not re.fullmatch(r"([A-Za-z0-9._-]|\{version\})*\{target\}([A-Za-z0-9._-]|\{version\})*", found.get("archives", "{target}")):
-        raise ValueError("archives must be a file name with {target} in it, and {version} when you want that")
+    for key in "archives", "appimages":
+        if not re.fullmatch(r"([A-Za-z0-9._-]|\{version\})*\{target\}([A-Za-z0-9._-]|\{version\})*", found.get(key, "{target}")):
+            raise ValueError(f"{key} must be a file name with {{target}} in it, and {{version}} when you want that")
     if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
         raise ValueError("test.desktop-command must start with one of the commands")
     if unknown := set(found.setdefault("systems", list(SYSTEMS))) - SYSTEMS.keys():
@@ -100,13 +102,25 @@ def window(app):
     return app.get("window", app["name"].lower())
 
 
-def archive(app, system):
-    """The portable archive for one system."""
-    name = app.get("archives", f"{app['name'].lower()}-{system}")
+def flat(app):
+    """The macOS archives hold the programs themselves, so an install script can take them out."""
+    return bool(app.get("commands")) and not app.get("macos.app-in-archive")
+
+
+def file_name(app, kind, system):
+    name = app.get(kind, f"{app['name'].lower()}-{system}")
     if "{version}" in name:
         name = name.replace("{version}", version())
-    name = name.replace("{target}", SYSTEMS[system][1])
-    return name + (".zip" if system.startswith("windows") else ".tar.gz")
+    return name.replace("{target}", SYSTEMS[system][1])
+
+
+def archive(app, system):
+    """The portable archive for one system."""
+    return file_name(app, "archives", system) + (".zip" if system.startswith("windows") else ".tar.gz")
+
+
+def appimage(app, system):
+    return file_name(app, "appimages", system) + ".AppImage"
 
 
 def cargo(root=ROOT):
@@ -136,7 +150,8 @@ def environment(app, number):
     return {
         "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
         "APP_PROGRAMS": " ".join(programs(app)), "APP_WINDOW": window(app),
-        "APP_HAS_COMMANDS": "1" if app.get("commands") else "",
+        "APP_HAS_COMMANDS": "1" if app.get("commands") else "", "APP_HAS_FLAT_ARCHIVES": "1" if flat(app) else "",
+        **{f"APP_APPIMAGE_{kind}": appimage(app, f"linux-{kind}") for kind in ("x64", "arm64")},
         **{f"APP_ARCHIVE_{system.replace('-', '_')}": archive(app, system) for system in SYSTEMS},
         "APP_ID": app["id"], "APP_REPOSITORY": repository(), "APP_LICENSE": cargo()["license"],
         "APP_MAINTAINER": app["publisher"], "APP_PUBLISHER": app["publisher"].split(" <")[0],
@@ -161,9 +176,10 @@ def files(app):
     """Every file of a release that this setup makes, without the install scripts and the checksums."""
     slug, found = app["name"].lower(), {f"{app['name']}-Setup.ewz"}
     for system in app["systems"]:
-        endings = {"linux": (".AppImage", ".AppImage.zsync", ".deb", ".rpm"), "macos": (),
-                   "windows": ("-setup.exe",)}[system.split("-")[0]]
+        endings = {"linux": (".deb", ".rpm"), "macos": (), "windows": ("-setup.exe",)}[system.split("-")[0]]
         found |= {archive(app, system), *(f"{slug}-{system}{ending}" for ending in endings)}
+        if system.startswith("linux"):
+            found |= {appimage(app, system), appimage(app, system) + ".zsync"}
     if universal(app):
         found |= {f"{slug}-macos-universal.dmg", f"{slug}-macos-universal.pkg"}
     if app.get("mcpb"):

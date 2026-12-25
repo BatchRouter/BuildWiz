@@ -34,8 +34,8 @@ kit=$stage/kit
 mkdir "$kit"
 for program in $APP_PROGRAMS; do install -m 755 "$programs/$program" "$kit/"; done
 install -m 644 "$documents"/* "$kit/"
-bash "$here/appimage.sh" "$kit" "$entry" "$icon" "$APP_WINDOW" "$arch" \
-    "$version" "$output/$APP_SLUG-linux-$arch.AppImage"
+appimage=APP_APPIMAGE_$arch
+bash "$here/appimage.sh" "$kit" "$entry" "$icon" "$APP_WINDOW" "$arch" "$version" "$output/${!appimage}"
 # install.sh puts these two in place.
 install -m 644 "$entry" "$kit/"
 install -m 644 "$icon" "$kit/$APP_ID.svg"
