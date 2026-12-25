@@ -4,12 +4,15 @@ BuildWiz tests a Rust desktop app and builds every file people download, for Win
 
 | System | Files |
 | --- | --- |
-| Linux x64 and ARM64 | `.deb`, `.rpm`, `.AppImage` with `.zsync`, `.tar.gz` |
-| macOS | `.dmg` for every Mac, `.tar.gz` for Apple silicon and for Intel |
-| Windows x64 and ARM64 | setup program, `.zip` |
 | All of them | `<Name>-Setup.ewz`, `install.sh`, `install.ps1`, `SHA256SUMS` |
+| Windows x64 and ARM64 | setup program, `.zip` |
+| macOS | `.dmg` and `.pkg` for every Mac, `.tar.gz` for Apple silicon and for Intel |
+| Linux x64 and ARM64 | `.deb`, `.rpm`, `.AppImage` with `.zsync`, `.tar.gz` |
+| AI clients | `.mcpb`, for an app that is an [MCP server](#an-mcp-server) |
 
-The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
+An app gets all of them, and can [leave some out](#settings).
+
+The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. The archives can have [names of their own](#an-app-with-commands). [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
 
 The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
 
@@ -40,13 +43,13 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.0.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.1.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
    ```
-3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
-4. Link every file in `README.md` and in `docs/releases/<version>.md`. The build names each link that is missing.
+3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. The install scripts can also be in `scripts/`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
+4. Link every file in `README.md` and in `docs/releases/<version>.md`. `python3 ../BuildWiz/scripts/app.py downloads` in the app's checkout prints a table with all of them. The build names each link that is missing.
 5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
 
 `<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. The program is called `<name>` in small letters.
@@ -64,6 +67,11 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `summary`, `description` | The short and the long text in the packages. Break the long one at about 72 characters. |
 | `systems` | Leave it out for all six: `linux-x64`, `linux-arm64`, `macos-apple-silicon`, `macos-intel`, `windows-x64`, `windows-arm64`. |
 | `git-libraries` | Repositories such as `example/library` that may supply libraries. Everything else has to come from crates.io. `Cargo.toml` names a full commit of each. |
+| `commands`, `window`, `archives` | For [an app with commands](#an-app-with-commands). |
+| `appimages`, `ewz-id`, `macos.app-in-archive` | For an app that was [published before](#an-app-that-was-published-before). |
+| `leave-out` | Formats this app does not publish, by the end of their names: `[".pkg", ".rpm"]`. |
+| `mcpb` | For [an MCP server](#an-mcp-server). |
+| `preview` | `true` publishes each release as a [preview](#previews). |
 | `linux.categories` | Where the app menu shows it. |
 | `linux.comment` | The text in the app menu, when it is not the summary. |
 | `linux.section` | The section in the DEB. `utils` when left out. |
@@ -71,17 +79,58 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `linux.build` | Ubuntu packages the build needs besides the usual ones. |
 | `windows.id` | A new GUID in capitals. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
-| `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`. |
+| `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`, which runs once for each kind of system. |
+| `test.install` | More commands to run on all six systems, after the packages are checked. They replace the check of `install.sh` and `install.ps1` here. `{archive}` and `{target}` stand for the archive and its Rust target. |
+| `test.desktop-command`, `test.install-restores` | For [an app with commands](#an-app-with-commands). |
 | `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
 
-An app can have `packaging/check-install.sh` and `packaging/check-install.ps1` to check more after an install. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+
+### An app with commands
+
+Some apps are also used in a terminal, under one or more names:
+
+```toml
+commands = ["hwz"]
+window = "hashwiz-desktop"
+archives = "hashwiz-{version}-{target}"
+
+[test]
+desktop-command = "hwz desktop"
+install = ["cargo test --locked --release --target {target}"]
+```
+
+- `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml`, and prints its own name or `<name>` with the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup and the macOS `.pkg` put their folder on the `PATH`, and the AppImage runs them by name.
+- `window` names the program that the app menu starts, when that is not `<name>`. A program of its own can use `windows_subsystem = "windows"`, so Windows opens no terminal behind the window.
+- `archives` names the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`.
+- `test.desktop-command` is the command that opens the window. Set it when `install.sh` and `install.ps1` take a version tag and put the commands in place without a menu entry. [check_commands.py](scripts/check_commands.py) then checks the archive and those scripts.
+- `test.install` can run the tests again with the released programs, on every system.
+- `test.install-restores` names the systems, `linux`, `macos` or `windows`, where the install script puts every command back when it could not replace one of them.
+
+With `commands`, the macOS archives hold the programs side by side, so an install script can take them out. The `.app` is in the `.dmg`, the `.pkg` and the `.ewz`.
+
+### An app that was published before
+
+People, install scripts and other tools know the names of files that are out already, so an app can keep them:
+
+- `archives` and `appimages` give the names of the `.tar.gz` and `.zip`, and of the `.AppImage`, as in `"hashwiz-{version}-{target}"`. An AppImage finds its updates by that name.
+- `ewz-id` is the id inside the `.ewz`, when it is not `id` in small letters. ExeWiz finds the installed copy by it.
+- `app-in-archive = true` under `[macos]` puts the `.app` in the macOS archives of an app with commands.
+
+### An MCP server
+
+`mcpb = "packaging/mcpb"` makes `<name>-<version>.mcpb`, a [bundle](https://github.com/modelcontextprotocol/mcpb) that adds the app to an AI client. The folder has a `manifest.json` with the same version as `Cargo.toml`, and everything else in it goes into the bundle too. The program for each system is added as `server/<Rust target>/<name>`. A manifest names one command for macOS and one for Linux, so a script in the folder has to pick the processor. Windows on ARM uses the x64 program.
+
+### Previews
+
+With `preview = true` a release is marked as a prerelease on GitHub and never becomes the newest one. Links to `releases/latest` keep pointing at the last real release, and so do the updates of the AppImage. Take the line out for the first real release.
 
 ## Raise the version
 
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.0.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.1.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -89,8 +138,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.1.0 -m "Say what changed" <commit on main>
-git push origin v1.1.0
+git tag -a v1.2.0 -m "Say what changed" <commit on main>
+git push origin v1.2.0
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.

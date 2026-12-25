@@ -2,6 +2,7 @@
 """Tests, builds, packs and checks one Rust desktop app. Run it in the app's own checkout.
 
     app.py plan                    what the workflow has to run, as GitHub outputs
+    app.py downloads               the table with every file, for README.md and the release notes
     app.py test                    formatting, lints, tests and the app's own checks
     app.py build <system> <kind>   the program and its documents
     app.py pack <system> <kind>    the files people download, in dist
@@ -46,11 +47,15 @@ LINUX_PACK = """libgl1-mesa-dri libxkbcommon-x11-0 rpm squashfs-tools zsync fuse
 SETTINGS = {
     "name": (str, True), "id": (str, True), "publisher": (str, True), "publisher-url": (str, False),
     "summary": (str, True), "description": (str, True), "systems": (list, False), "git-libraries": (list, False),
+    "commands": (list, False), "window": (str, False), "archives": (str, False), "preview": (bool, False),
+    "appimages": (str, False), "mcpb": (str, False), "leave-out": (list, False), "ewz-id": (str, False),
+    "macos.app-in-archive": (bool, False),
     "linux.comment": (str, False), "linux.categories": (str, True), "linux.section": (str, False),
     "linux.needs": (list, False), "linux.build": (list, False),
     "windows.id": (str, True), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
     "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False),
-    "test.installer-uses-network": (bool, False),
+    "test.install": (list, False), "test.installer-uses-network": (bool, False),
+    "test.desktop-command": (str, False), "test.install-restores": (list, False),
 }
 
 
@@ -74,9 +79,48 @@ def settings(root=ROOT):
         raise ValueError("publisher must look like Example <hello@example.com>")
     if not re.fullmatch(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", found["windows.id"]):
         raise ValueError("windows.id must be a GUID in capitals, without braces")
+    for program in programs(found):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", program):
+            raise ValueError(f"{program} is not a program name in small letters")
+    for key in "archives", "appimages":
+        if not re.fullmatch(r"([A-Za-z0-9._-]|\{version\})*\{target\}([A-Za-z0-9._-]|\{version\})*", found.get(key, "{target}")):
+            raise ValueError(f"{key} must be a file name with {{target}} in it, and {{version}} when you want that")
+    if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
+        raise ValueError("test.desktop-command must start with one of the commands")
     if unknown := set(found.setdefault("systems", list(SYSTEMS))) - SYSTEMS.keys():
         raise ValueError(f"unknown systems: {', '.join(sorted(unknown))}")
     return found
+
+
+def programs(app):
+    """Every program of an app. The first has the app's name."""
+    return list(dict.fromkeys([app["name"].lower(), *app.get("commands", []), window(app)]))
+
+
+def window(app):
+    """The program that opens the window."""
+    return app.get("window", app["name"].lower())
+
+
+def flat(app):
+    """The macOS archives hold the programs themselves, so an install script can take them out."""
+    return bool(app.get("commands")) and not app.get("macos.app-in-archive")
+
+
+def file_name(app, kind, system):
+    name = app.get(kind, f"{app['name'].lower()}-{system}")
+    if "{version}" in name:
+        name = name.replace("{version}", version())
+    return name.replace("{target}", SYSTEMS[system][1])
+
+
+def archive(app, system):
+    """The portable archive for one system."""
+    return file_name(app, "archives", system) + (".zip" if system.startswith("windows") else ".tar.gz")
+
+
+def appimage(app, system):
+    return file_name(app, "appimages", system) + ".AppImage"
 
 
 def cargo(root=ROOT):
@@ -104,7 +148,11 @@ def environment(app, number):
     """What the scripts for each system read."""
     slug = app["name"].lower()
     return {
-        "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
+        "BUILDWIZ": str(HERE), "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
+        "APP_PROGRAMS": " ".join(programs(app)), "APP_WINDOW": window(app),
+        "APP_HAS_COMMANDS": "1" if app.get("commands") else "", "APP_HAS_FLAT_ARCHIVES": "1" if flat(app) else "",
+        **{f"APP_APPIMAGE_{kind}": appimage(app, f"linux-{kind}") for kind in ("x64", "arm64")},
+        **{f"APP_ARCHIVE_{system.replace('-', '_')}": archive(app, system) for system in SYSTEMS},
         "APP_ID": app["id"], "APP_REPOSITORY": repository(), "APP_LICENSE": cargo()["license"],
         "APP_MAINTAINER": app["publisher"], "APP_PUBLISHER": app["publisher"].split(" <")[0],
         "APP_PUBLISHER_URL": app.get("publisher-url", repository()),
@@ -116,21 +164,35 @@ def environment(app, number):
         "APP_GUID": app["windows.id"], "APP_AFTER_INSTALL": app.get("windows.after-install", ""),
         "APP_AFTER_INSTALL_TEXT": app.get("windows.after-install-text", ""),
         "APP_INSTALLER_USES_NETWORK": "1" if app.get("test.installer-uses-network") else "",
+        "APP_HAS_INSTALL_TEST": "1" if app.get("test.install") or app.get("test.desktop-command") else "",
         "MACOSX_DEPLOYMENT_TARGET": "11.0", "RUSTUP_TOOLCHAIN": RUST, "CARGO_TERM_COLOR": "always",
         "PYTHONDONTWRITEBYTECODE": "1",
+        # The program then needs no separate Visual C++ runtime.
+        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" else {}),
     }
 
 
 def files(app):
-    """Every file the systems of an app give, without install scripts, .ewz and SHA256SUMS."""
-    slug, found = app["name"].lower(), set()
+    """Every file of a release that this setup makes, without the install scripts and the checksums."""
+    slug, found = app["name"].lower(), {f"{app['name']}-Setup.ewz"}
     for system in app["systems"]:
-        endings = {"linux": (".tar.gz", ".AppImage", ".AppImage.zsync", ".deb", ".rpm"), "macos": (".tar.gz",),
-                   "windows": (".zip", "-setup.exe")}[system.split("-")[0]]
-        found |= {f"{slug}-{system}{ending}" for ending in endings}
+        endings = {"linux": (".deb", ".rpm"), "macos": (), "windows": ("-setup.exe",)}[system.split("-")[0]]
+        found |= {archive(app, system), *(f"{slug}-{system}{ending}" for ending in endings)}
+        if system.startswith("linux"):
+            found |= {appimage(app, system), appimage(app, system) + ".zsync"}
     if universal(app):
-        found.add(f"{slug}-macos-universal.dmg")
-    return found
+        found |= {f"{slug}-macos-universal.dmg", f"{slug}-macos-universal.pkg"}
+    if app.get("mcpb"):
+        found.add(f"{slug}-{version()}.mcpb")
+    for ending in app.get("leave-out", []):
+        if not any(name.endswith(ending) for name in found):
+            raise ValueError(f"leave-out names {ending}, but no file ends with that")
+    return {name for name in found if not left_out(app, name)}
+
+
+def left_out(app, name):
+    """An AppImage and its .zsync belong together."""
+    return name.removesuffix(".zsync").endswith(tuple(app.get("leave-out", [])))
 
 
 def universal(app):
@@ -188,13 +250,15 @@ def jobs(app):
 
 
 def plan(app):
-    version()
+    files(app)  # Finds mistakes in the version and the names before anything is built.
+    preview = json.dumps(app.get("preview", False))
     tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True).stdout.strip()
     tests, builds = jobs(app)
     outputs = {
         "test": json.dumps(tests["linux"] + tests["windows"]), "build": json.dumps(builds["linux"] + builds["windows"]),
         "mac-test": json.dumps(tests["macos"]), "mac-build": json.dumps(builds["macos"]),
         "universal": json.dumps(universal(app)), "tree": tree, "passed": passed_run(tree),
+        "preview": preview,
     }
     return "".join(f"{key}={value}\n" for key, value in outputs.items())
 
@@ -207,14 +271,19 @@ def test(app):
     run("cargo", "fmt", "--all", "--", "--check")
     run("cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings")
     run("cargo", "test", "--locked")
-    for command in app.get(f"test.{kind}", []):
-        words = shlex.split(command)
+    own_checks(app.get(f"test.{kind}", []))
+
+
+def own_checks(commands, **values):
+    """The app's own checks. {archive} and {target} stand for what is checked."""
+    for command in commands:
+        words = [values.get(word.strip("{}"), word) if re.fullmatch(r"\{\w+\}", word) else word for word in shlex.split(command)]
         run(*([sys.executable] if words[0] == "python3" else words[:1]), *words[1:], timeout=600)
 
 
-def program(app, system, kind):
-    ending = ".exe" if system == "windows" else ""
-    return ROOT / "target" / SYSTEMS[f"{system}-{kind}"][1] / "release" / (app["name"].lower() + ending)
+def built(system, kind):
+    """The folder with the programs."""
+    return ROOT / "target" / SYSTEMS[f"{system}-{kind}"][1] / "release"
 
 
 def build(app, system, kind):
@@ -222,22 +291,19 @@ def build(app, system, kind):
     if system == "linux":
         apt(*LINUX_BUILD, *LINUX_PACK, *app.get("linux.build", []))
     rust("--target", target)
-    more = {}
-    if system == "windows":  # The program then needs no separate Visual C++ runtime.
-        more["env"] = os.environ | {"RUSTFLAGS": "-C target-feature=+crt-static"}
-    run("cargo", "build", "--locked", "--release", "--target", target, **more)
+    run("cargo", "build", "--locked", "--release", "--target", target)
     run(sys.executable, "-B", HERE / "notices.py", target, "target/documents")
 
 
 def pack(app, system, kind):
     number = os.environ["APP_VERSION"]
     if system == "windows":
-        powershell("windows/package.ps1", "-Architecture", kind, "-Program", program(app, system, kind),
+        powershell("windows/package.ps1", "-Architecture", kind, "-Programs", built(system, kind),
                    "-Documents", "target/documents", "-Output", "dist")
     elif kind == "universal":
         bash("macos/package.sh", number, kind, "dist")
     else:
-        bash(f"{system}/package.sh", number, kind, program(app, system, kind), "target/documents", "dist")
+        bash(f"{system}/package.sh", number, kind, built(system, kind), "target/documents", "dist")
 
 
 def check(app, system, kind):
@@ -245,6 +311,12 @@ def check(app, system, kind):
         powershell("windows/test.ps1", "-Architecture", kind, "-Files", "dist")
     else:
         bash(f"{system}/test.sh", os.environ["APP_VERSION"], kind, "dist")
+    if kind != "universal":
+        name = f"{system}-{kind}"
+        if app.get("test.desktop-command"):
+            run(sys.executable, "-B", HERE / "check_commands.py", name)
+        own_checks(app.get("test.install", []), target=SYSTEMS[name][1],
+                   archive=str(Path("dist", archive(app, name))))
 
 
 def main():
@@ -254,6 +326,9 @@ def main():
         app = settings()
         if command == "plan" and not rest:
             sys.stdout.write(plan(app))
+            return
+        if command == "downloads" and not rest:
+            subprocess.run([sys.executable, "-B", HERE / "downloads.py"], check=True)
             return
         os.environ.update(environment(app, version()))
         if command == "test" and not rest:
