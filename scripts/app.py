@@ -13,6 +13,7 @@
 Everything an app decides itself is in its packaging/app.toml. README.md lists the settings.
 """
 
+import hashlib
 import json
 import os
 import platform
@@ -60,7 +61,7 @@ SETTINGS = {
     "test.install": (list, False), "test.files": (list, False), "test.installer-uses-network": (bool, False),
     "test.desktop-command": (str, False), "test.install-restores": (list, False),
     "own.linux": (list, False), "own.macos": (list, False), "own.windows": (list, False), "own.universal": (list, False),
-    "own.files": (list, False), "more-jobs": (bool, False),
+    "own.files": (list, False), "more-jobs": (bool, False), "website": (list, False),
 }
 
 
@@ -107,6 +108,9 @@ def settings(root=ROOT):
         raise ValueError('macos.each-processor can have ".dmg" and ".pkg"')
     if set(found.get("test.also", [])) - NEWEST.keys():
         raise ValueError(f"test.also can have {', '.join(NEWEST)}")
+    for path in found.get("website", []):
+        if Path(path).is_absolute() or not Path(path).parts or {"..", ".github", "packaging"} & set(Path(path).parts):
+            raise ValueError(f"website can only have folders and files of the website, not {path}")
     if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
         raise ValueError("test.desktop-command must start with one of the commands")
     return found
@@ -284,6 +288,35 @@ def rust(*more):
     run("rustup", "toolchain", "install", RUST, "--profile", "minimal", *more)
 
 
+def source(app):
+    """The id of this source: git's id of the whole tree, or a hash over all files except the website."""
+    def git(*words):
+        return subprocess.run(["git", *words], check=True, capture_output=True, text=True).stdout
+
+    if not app.get("website"):
+        return git("rev-parse", "HEAD^{tree}").strip()
+    # Each entry is "<mode> <type> <id>\t<path>".
+    kept = [entry for entry in git("ls-tree", "-r", "-z", "--full-tree", "HEAD").split("\0") if entry]
+    for path in app["website"]:
+        rest = [entry for entry in kept if not Path(entry.split("\t", 1)[1]).is_relative_to(path)]
+        if len(rest) == len(kept):
+            raise ValueError(f"website names {path}, which has no file of its own")
+        kept = rest
+    return hashlib.sha256("\0".join(kept).encode()).hexdigest()
+
+
+def without_website(app):
+    """Deletes the website on a build machine, so a build that needs it fails instead of using an old one."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for path in app.get("website", []):
+        place = ROOT / path
+        if place.is_dir():
+            shutil.rmtree(place)
+        else:
+            place.unlink(missing_ok=True)
+
+
 def passed_run(tree):
     """The run that passed with exactly this source, or nothing.
 
@@ -321,7 +354,7 @@ def jobs(app):
 def plan(app):
     files(app)  # Finds mistakes in the version and the names before anything is built.
     preview = json.dumps(app.get("preview", False))
-    tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True).stdout.strip()
+    tree = source(app)
     tests, builds = jobs(app)
     passed = passed_run(tree)
     if app.get("more-jobs") and not passed and os.environ.get("GITHUB_REF_TYPE") == "tag":
@@ -422,6 +455,7 @@ def main():
             subprocess.run([sys.executable, "-B", HERE / "downloads.py", *rest], check=True)
             return
         os.environ.update(environment(app, version()))
+        without_website(app)
         if command == "test" and not rest:
             test(app)
         elif command == "finish" and not rest:

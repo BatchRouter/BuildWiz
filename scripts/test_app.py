@@ -2,6 +2,7 @@ import io
 import json
 import os
 import plistlib
+import subprocess
 import sys
 import struct
 import tarfile
@@ -305,6 +306,51 @@ class AppTest(unittest.TestCase):
         # A job of the app itself failed, or is still busy with the files.
         for ended in "failure", None:
             self.assertEqual(found("push", artifact(7, 1), ended=ended), "")
+
+    def test_a_change_of_the_website_alone_needs_no_build(self):
+        def git(*words):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *words], check=True, capture_output=True)
+
+        def after(path, text):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+            git("add", "-A")
+            git("commit", "-m", path)
+            found = app.settings(self.root)
+            return app.source(found), app.source({**found, "website": []})
+
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        git("init")
+        self.write('website = ["site", "docs/page.html"]\n' + SETTINGS)
+        (self.root / "docs").mkdir()
+        (self.root / "docs/page.html").write_text("1")
+        first, first_whole = after("site/a/index.html", "1")
+        second, second_whole = after("site/a/index.html", "2")
+        self.assertEqual(first, second)
+        self.assertNotEqual(first_whole, second_whole)
+        self.assertEqual(after("docs/page.html", "2")[0], first)
+        for path in "README.md", "site.txt", "docs/page.html.txt":
+            changed = after(path, "1")[0]
+            self.assertNotEqual(changed, first)
+            first = changed
+
+        with patch.object(app, "ROOT", self.root), patch.dict(os.environ, {"GITHUB_ACTIONS": ""}):
+            app.without_website(app.settings(self.root))
+            self.assertTrue(Path("site/a/index.html").exists())
+            os.environ["GITHUB_ACTIONS"] = "true"
+            app.without_website(app.settings(self.root))
+            app.without_website(app.settings(self.root))
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), [".git", "Cargo.toml", "README.md", "docs", "packaging", "site.txt"])
+        self.assertEqual([path.name for path in Path("docs").iterdir()], ["page.html.txt"])
+
+        self.write('website = ["sites"]\n' + SETTINGS)
+        with self.assertRaisesRegex(ValueError, "no file of its own"):
+            app.source(app.settings(self.root))
+        for wrong in "/site", "../site", ".github", ".", "packaging/linux":
+            self.write(f'website = ["{wrong}"]\n' + SETTINGS)
+            with self.assertRaisesRegex(ValueError, "website can only"):
+                app.settings(self.root)
 
     def test_an_app_with_its_own_packaging(self):
         needed = SETTINGS.split("[linux]")[0]
