@@ -62,9 +62,12 @@ def add_commands(app, version, folder, system):
 
 
 def recipe(app, version, dist, work):
-    """What ewiz pack reads: one folder and one program for each system."""
-    slug, sources = app["name"].lower(), []
+    """What ewiz pack reads: one folder and one program for each system that has an archive."""
+    sources = []
     for system in sorted(app["systems"], key=TARGETS.get):
+        # An app with packaging of its own can leave out the archive of a system and not make it either.
+        if setup.left_out(app, setup.archive(app, system)) and not (dist / setup.archive(app, system)).exists():
+            continue
         target, windows = TARGETS[system], system.startswith("windows")
         unpack(dist / setup.archive(app, system), work / target)
         # A package cannot have links, so an older name of a program becomes a copy.
@@ -78,6 +81,11 @@ def recipe(app, version, dist, work):
         if app.get("commands"):
             add_commands(app, version, work / target, system)
         entry = f"{app['name']}.app" if system.startswith("macos") else setup.window(app) + ".exe" * windows
+        if windows:
+            entry = app.get("windows.program", entry)
+            if name := app.get("windows.ewz-program"):
+                (work / target / entry).rename(work / target / name)
+                entry = name
         sources.append({"target": target, "root": target, "entry": entry})
     return {"id": app.get("ewz-id", app["id"].lower()), "name": app["name"], "version": version, "mode": "install", "sources": sources}
 
@@ -85,6 +93,7 @@ def recipe(app, version, dist, work):
 def make(app, version, dist):
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
-        (work / "recipe.json").write_text(json.dumps(recipe(app, version, dist, work)), encoding="utf-8")
-        some = ["--platform-specific"] if set(app["systems"]) != set(TARGETS) else []
+        contents = recipe(app, version, dist, work)
+        (work / "recipe.json").write_text(json.dumps(contents), encoding="utf-8")
+        some = ["--platform-specific"] if len(contents["sources"]) < len(TARGETS) else []
         subprocess.run([exewiz(work), "pack", work / "recipe.json", "--output", dist / f"{app['name']}-Setup.ewz", "--test", *some], check=True)

@@ -45,7 +45,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.4.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.5.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -82,9 +82,11 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `linux.section` | The section in the DEB. `utils` when left out. |
 | `linux.needs` | Packages it needs besides the window libraries. The name must be the same in DEB and RPM. |
 | `linux.build` | Ubuntu packages the build needs besides the usual ones. |
+| `linux.ubuntu` | The Ubuntu that builds the Linux files. `22.04` when left out, so they also run on older systems. `"24.04"` is for an app that needs newer libraries. |
 | `linux.commands`, `linux.features` | Programs that only Linux gets, and the Cargo features to build with there. |
 | `windows.id` | A new GUID in capitals. An app for Windows needs it. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
+| `windows.program`, `windows.ewz-program` | For [an app with packaging of its own](#an-app-with-packaging-of-its-own). |
 | `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`, which runs once for each kind of system. |
 | `test.also` | Kinds of systems, such as `linux`, where only the tests run because the app has no files for them. |
 | `test.files` | More commands to run on each system after its files in `dist` are checked, also for the app for every Mac. `{system}` stands for `linux-x64` or `macos-universal`, for example. |
@@ -160,7 +162,11 @@ files = ["example-macos-universal.tar.gz"]
 - `commands` names every program except the one in `window`.
 - The scripts can use the ones here, such as `"$BUILDWIZ/linux/appimage.sh"`, `"$BUILDWIZ/macos/installer.sh"` and `"$BUILDWIZ/windows/install-compiler.ps1"`. The pinned Rust and the usual Ubuntu packages are installed already.
 
-The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`.
+The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`. A system whose archive you leave out and do not make is not in the `.ewz`.
+
+On Windows it opens `<window>.exe`. Two settings under `[windows]` change that. `program` is the name of that file in your `.zip`, as in `"Example.exe"`. `ewz-program` is the name the file gets in the `.ewz`, for a program that does something else under another name.
+
+A file that `leave-out` names can still be made and checked in every build. It is deleted before the release, so taking its ending out of the list is enough to publish it.
 
 ### An app that was published before
 
@@ -187,7 +193,7 @@ With `preview = true` a release is marked as a prerelease on GitHub and never be
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.4.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.5.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -195,8 +201,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.5.0 -m "Say what changed" <commit on main>
-git push origin v1.5.0
+git tag -a v1.6.0 -m "Say what changed" <commit on main>
+git push origin v1.6.0
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
@@ -261,7 +267,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.4.0
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.5.0
    permissions:
      contents: write
      packages: read
