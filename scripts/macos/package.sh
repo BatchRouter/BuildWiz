@@ -39,9 +39,11 @@ sign() { codesign --force --sign - --timestamp=none "$1"; }
 if [[ "$platform" == universal ]]; then
     output=$(cd -- "$3" && pwd)
     for half in apple-silicon intel; do
-        mkdir "$stage/$half"
-        tar -xzf "$output/$(archive "$half")" -C "$stage/$half"
-        if [[ -n "$APP_HAS_FLAT_ARCHIVES" ]]; then make_app "$stage/$half" "$stage/$half" "$stage/$half/$APP_NAME.app"; fi
+        parts=$stage/$half
+        if [[ -n "$APP_HAS_FLAT_ARCHIVES" ]]; then parts=$stage/parts-$half; fi
+        mkdir "$parts"
+        tar -xzf "$output/$(archive "$half")" -C "$parts"
+        if [[ -n "$APP_HAS_FLAT_ARCHIVES" ]]; then make_app "$parts" "$parts" "$stage/$half/$APP_NAME.app"; fi
     done
     ditto "$stage/apple-silicon/$APP_NAME.app" "$app"
     for program in $APP_PROGRAMS; do
