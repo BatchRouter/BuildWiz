@@ -99,7 +99,7 @@ def install(app, system, work, inside):
     web, archive = work / "web files", work / "web files" / name
     web.mkdir()
     shutil.copyfile(Path("dist", name), archive)
-    (web / "SHA256SUMS").write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {name}\n", newline="\n")
+    (web / setup.checksums(app)).write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {name}\n", newline="\n")
     tag = f"v{setup.version()}"
     place = work / "local data" / app["name"] if kind == "windows" else work / "user bin"
     env = os.environ | {"TEST_WEB": f"{setup.repository()}/releases/download/{tag}", "TEST_FILES": str(web)}
@@ -118,7 +118,7 @@ def install(app, system, work, inside):
                 "TEST_MOVE": shutil.which("mv")}
         env.pop("XDG_DATA_HOME", None)
         command = ["sh", str(files.script("install.sh")), tag]
-    commands = {f"{program}{ending}": inside[f"{program}{ending}"] for program in setup.programs(app)
+    commands = {f"{program}{ending}": inside[f"{program}{ending}"] for program in setup.programs(app, kind)
                 if program != app.get("window")}
 
     def holds(wanted, moment):
@@ -157,7 +157,7 @@ def install(app, system, work, inside):
 def main(system):
     app, target = setup.settings(), setup.SYSTEMS[system][1]
     ending = ".exe" if system.startswith("windows") else ""
-    programs = {f"{program}{ending}" for program in setup.programs(app)}
+    programs = {f"{program}{ending}" for program in setup.programs(app, system.split("-")[0])}
     bundle = f"{app['name']}.app" if system.startswith("macos") and not setup.flat(app) else None
     inside = content(Path("dist", setup.archive(app, system)), programs, target, bundle)
     if inside["LICENSE"].replace(b"\r\n", b"\n") != Path("LICENSE").read_bytes().replace(b"\r\n", b"\n"):

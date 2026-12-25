@@ -2,7 +2,7 @@
 """Tests, builds, packs and checks one Rust desktop app. Run it in the app's own checkout.
 
     app.py plan                    what the workflow has to run, as GitHub outputs
-    app.py downloads               the table with every file, for README.md and the release notes
+    app.py downloads [latest]      the table with every file, with links to this release or to the newest one
     app.py test                    formatting, lints, tests and the app's own checks
     app.py build <system> <kind>   the program and its documents
     app.py pack <system> <kind>    the files people download, in dist
@@ -43,18 +43,21 @@ LINUX_BUILD = """build-essential pkg-config libxkbcommon-dev libwayland-dev libx
     libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev""".split()
 LINUX_PACK = """libgl1-mesa-dri libxkbcommon-x11-0 rpm squashfs-tools zsync fuse3 desktop-file-utils xvfb xauth
     xdotool python3-gi""".split()
-# Setting: (type, needed). A name that is not here is a typing mistake.
+# Setting: (type, needed, or the kind of system that needs it). A name that is not here is a typing mistake.
 SETTINGS = {
     "name": (str, True), "id": (str, True), "publisher": (str, True), "publisher-url": (str, False),
     "summary": (str, True), "description": (str, True), "systems": (list, False), "git-libraries": (list, False),
     "commands": (list, False), "window": (str, False), "archives": (str, False), "preview": (bool, False),
     "appimages": (str, False), "mcpb": (str, False), "leave-out": (list, False), "ewz-id": (str, False),
-    "macos.app-in-archive": (bool, False),
-    "linux.comment": (str, False), "linux.categories": (str, True), "linux.section": (str, False),
-    "linux.needs": (list, False), "linux.build": (list, False),
-    "windows.id": (str, True), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
-    "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False),
-    "test.install": (list, False), "test.installer-uses-network": (bool, False),
+    "checksums": (str, False), "aliases": (dict, False),
+    "macos.app-in-archive": (bool, False), "macos.each-processor": (list, False),
+    "linux.comment": (str, False), "linux.categories": (str, "linux"), "linux.section": (str, False),
+    "linux.needs": (list, False), "linux.build": (list, False), "linux.commands": (list, False),
+    "linux.features": (list, False), "linux.replaces": (list, False),
+    "windows.id": (str, "windows"), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
+    "windows.archives": (str, False), "windows.registry-key": (str, False), "windows.shortcut-id": (str, False),
+    "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False), "test.also": (list, False),
+    "test.install": (list, False), "test.files": (list, False), "test.installer-uses-network": (bool, False),
     "test.desktop-command": (str, False), "test.install-restores": (list, False),
 }
 
@@ -63,11 +66,13 @@ def settings(root=ROOT):
     """packaging/app.toml as one flat table, with every setting checked."""
     found = {}
     for key, value in tomllib.loads((root / "packaging/app.toml").read_text(encoding="utf-8")).items():
-        found |= {f"{key}.{name}": inner for name, inner in value.items()} if isinstance(value, dict) else {key: value}
+        table = isinstance(value, dict) and key not in SETTINGS
+        found |= {f"{key}.{name}": inner for name, inner in value.items()} if table else {key: value}
     if wrong := sorted(found.keys() - SETTINGS.keys()):
         raise ValueError(f"packaging/app.toml has unknown settings: {', '.join(wrong)}")
+    systems = found.setdefault("systems", list(SYSTEMS))
     for key, (kind, needed) in SETTINGS.items():
-        if needed and key not in found:
+        if key not in found and (needed is True or needed and any(str(name).startswith(needed) for name in systems)):
             raise ValueError(f"packaging/app.toml needs {key}")
         if key in found and not isinstance(found[key], kind):
             raise ValueError(f"{key} in packaging/app.toml must be a {kind.__name__}")
@@ -77,24 +82,43 @@ def settings(root=ROOT):
         raise ValueError("id must look like com.example.App")
     if not re.fullmatch(r"[^<>\n]+ <[^<>\s]+@[^<>\s]+>", found["publisher"]):
         raise ValueError("publisher must look like Example <hello@example.com>")
-    if not re.fullmatch(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", found["windows.id"]):
+    if "windows.id" in found and not re.fullmatch(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", found["windows.id"]):
         raise ValueError("windows.id must be a GUID in capitals, without braces")
-    for program in programs(found):
+    if unknown := set(systems) - SYSTEMS.keys():
+        raise ValueError(f"unknown systems: {', '.join(sorted(unknown))}")
+    older = found.get("aliases", {})
+    if wrong := sorted(name for name, program in older.items() if name in programs(found, "linux") or program not in programs(found, "linux")):
+        raise ValueError(f"aliases needs an older name and the program it stands for: {', '.join(wrong)}")
+    for program in [*programs(found, "linux"), *older]:
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", program):
             raise ValueError(f"{program} is not a program name in small letters")
-    for key in "archives", "appimages":
-        if not re.fullmatch(r"([A-Za-z0-9._-]|\{version\})*\{target\}([A-Za-z0-9._-]|\{version\})*", found.get(key, "{target}")):
-            raise ValueError(f"{key} must be a file name with {{target}} in it, and {{version}} when you want that")
+    for key in "archives", "appimages", "windows.archives":
+        if not re.fullmatch(r"([A-Za-z0-9._-]|\{version\})*\{(target|system)\}([A-Za-z0-9._-]|\{version\})*", found.get(key, "{target}")):
+            raise ValueError(f"{key} must be a file name with {{target}} or {{system}} in it, and {{version}} when you want that")
+    if not re.fullmatch(r"SHA256SUMS[A-Za-z0-9.]*", found.get("checksums", "SHA256SUMS")):
+        raise ValueError("checksums must start with SHA256SUMS")
+    if set(found.get("macos.each-processor", [])) - {".dmg", ".pkg"}:
+        raise ValueError('macos.each-processor can have ".dmg" and ".pkg"')
+    if set(found.get("test.also", [])) - NEWEST.keys():
+        raise ValueError(f"test.also can have {', '.join(NEWEST)}")
     if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
         raise ValueError("test.desktop-command must start with one of the commands")
-    if unknown := set(found.setdefault("systems", list(SYSTEMS))) - SYSTEMS.keys():
-        raise ValueError(f"unknown systems: {', '.join(sorted(unknown))}")
     return found
 
 
-def programs(app):
-    """Every program of an app. The first has the app's name."""
-    return list(dict.fromkeys([app["name"].lower(), *app.get("commands", []), window(app)]))
+def here():
+    """The kind of system this runs on."""
+    return {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}[platform.system()]
+
+
+def programs(app, kind=""):
+    """Every program of an app on that kind of system. The first has the app's name."""
+    return list(dict.fromkeys([app["name"].lower(), *app.get("commands", []), *app.get(f"{kind}.commands", []), window(app)]))
+
+
+def aliases(app, kind):
+    """The older names of programs, and the program each one starts."""
+    return {name: program for name, program in app.get("aliases", {}).items() if program in programs(app, kind)}
 
 
 def window(app):
@@ -108,10 +132,10 @@ def flat(app):
 
 
 def file_name(app, kind, system):
-    name = app.get(kind, f"{app['name'].lower()}-{system}")
+    name = app.get(f"{system.split('-')[0]}.{kind}") or app.get(kind, f"{app['name'].lower()}-{system}")
     if "{version}" in name:
         name = name.replace("{version}", version())
-    return name.replace("{target}", SYSTEMS[system][1])
+    return name.replace("{target}", SYSTEMS[system][1]).replace("{system}", system)
 
 
 def archive(app, system):
@@ -146,10 +170,13 @@ def version(root=ROOT):
 
 def environment(app, number):
     """What the scripts for each system read."""
-    slug = app["name"].lower()
+    slug, kind = app["name"].lower(), here()
     return {
         "BUILDWIZ": str(HERE), "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
-        "APP_PROGRAMS": " ".join(programs(app)), "APP_WINDOW": window(app),
+        "APP_PROGRAMS": " ".join(programs(app, kind)), "APP_WINDOW": window(app),
+        "APP_ALIASES": " ".join(map("=".join, aliases(app, kind).items())),
+        "APP_FEATURES": ",".join(app.get(f"{kind}.features", [])), "APP_CHECKSUMS": checksums(app),
+        "APP_EACH_PROCESSOR": " ".join(app.get("macos.each-processor", [])),
         "APP_HAS_COMMANDS": "1" if app.get("commands") else "", "APP_HAS_FLAT_ARCHIVES": "1" if flat(app) else "",
         **{f"APP_APPIMAGE_{kind}": appimage(app, f"linux-{kind}") for kind in ("x64", "arm64")},
         **{f"APP_ARCHIVE_{system.replace('-', '_')}": archive(app, system) for system in SYSTEMS},
@@ -158,10 +185,12 @@ def environment(app, number):
         "APP_PUBLISHER_URL": app.get("publisher-url", repository()),
         "APP_GIT_LIBRARIES": " ".join(app.get("git-libraries", [])),
         "APP_SUMMARY": app["summary"], "APP_DESCRIPTION": app["description"].strip(),
-        "APP_COMMENT": app.get("linux.comment", app["summary"]), "APP_CATEGORIES": app["linux.categories"],
+        "APP_COMMENT": app.get("linux.comment", app["summary"]), "APP_CATEGORIES": app.get("linux.categories", ""),
         "APP_SECTION": app.get("linux.section", "utils"),
         "APP_NEEDS": "".join(f"{name}, " for name in app.get("linux.needs", [])),
-        "APP_GUID": app["windows.id"], "APP_AFTER_INSTALL": app.get("windows.after-install", ""),
+        "APP_REPLACES": " ".join(app.get("linux.replaces", [])),
+        "APP_REGISTRY_KEY": app.get("windows.registry-key", app["name"]), "APP_SHORTCUT_ID": app.get("windows.shortcut-id", ""),
+        "APP_GUID": app.get("windows.id", ""), "APP_AFTER_INSTALL": app.get("windows.after-install", ""),
         "APP_AFTER_INSTALL_TEXT": app.get("windows.after-install-text", ""),
         "APP_INSTALLER_USES_NETWORK": "1" if app.get("test.installer-uses-network") else "",
         "APP_HAS_INSTALL_TEST": "1" if app.get("test.install") or app.get("test.desktop-command") else "",
@@ -172,11 +201,21 @@ def environment(app, number):
     }
 
 
+def checksums(app):
+    return app.get("checksums", "SHA256SUMS")
+
+
+def scripts(app):
+    """The install scripts for the systems of an app."""
+    found = {"install.ps1" if system.startswith("windows") else "install.sh" for system in app["systems"]}
+    return {name for name in found if not left_out(app, name)}
+
+
 def files(app):
     """Every file of a release that this setup makes, without the install scripts and the checksums."""
     slug, found = app["name"].lower(), {f"{app['name']}-Setup.ewz"}
     for system in app["systems"]:
-        endings = {"linux": (".deb", ".rpm"), "macos": (), "windows": ("-setup.exe",)}[system.split("-")[0]]
+        endings = {"linux": (".deb", ".rpm"), "macos": app.get("macos.each-processor", ()), "windows": ("-setup.exe",)}[system.split("-")[0]]
         found |= {archive(app, system), *(f"{slug}-{system}{ending}" for ending in endings)}
         if system.startswith("linux"):
             found |= {appimage(app, system), appimage(app, system) + ".zsync"}
@@ -185,7 +224,7 @@ def files(app):
     if app.get("mcpb"):
         found.add(f"{slug}-{version()}.mcpb")
     for ending in app.get("leave-out", []):
-        if not any(name.endswith(ending) for name in found):
+        if not any(name.endswith(ending) for name in {*found, "install.sh", "install.ps1"}):
             raise ValueError(f"leave-out names {ending}, but no file ends with that")
     return {name for name in found if not left_out(app, name)}
 
@@ -244,8 +283,10 @@ def jobs(app):
     tests, builds = {kind: [] for kind in NEWEST}, {kind: [] for kind in NEWEST}
     for system in app["systems"]:
         kind, processor = system.split("-", 1)
-        tests[kind] = [{"name": NEWEST[kind][0], "runner": NEWEST[kind][1]}]
         builds[kind].append({"system": kind, "kind": processor, "runner": SYSTEMS[system][0]})
+    for kind, (name, runner) in NEWEST.items():
+        if builds[kind] or kind in app.get("test.also", []):
+            tests[kind] = [{"name": name, "runner": runner}]
     return tests, builds
 
 
@@ -263,19 +304,23 @@ def plan(app):
     return "".join(f"{key}={value}\n" for key, value in outputs.items())
 
 
+def features():
+    return ["--features", os.environ["APP_FEATURES"]] if os.environ["APP_FEATURES"] else []
+
+
 def test(app):
-    kind = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}[platform.system()]
+    kind = here()
     if kind == "linux":
         apt(*LINUX_BUILD, *app.get("linux.build", []))
     rust("--component", "rustfmt", "--component", "clippy")
     run("cargo", "fmt", "--all", "--", "--check")
-    run("cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings")
-    run("cargo", "test", "--locked")
+    run("cargo", "clippy", "--locked", "--all-targets", *features(), "--", "-D", "warnings")
+    run("cargo", "test", "--locked", *features())
     own_checks(app.get(f"test.{kind}", []))
 
 
 def own_checks(commands, **values):
-    """The app's own checks. {archive} and {target} stand for what is checked."""
+    """The app's own checks. {system}, {archive} and {target} stand for what is checked."""
     for command in commands:
         words = [values.get(word.strip("{}"), word) if re.fullmatch(r"\{\w+\}", word) else word for word in shlex.split(command)]
         run(*([sys.executable] if words[0] == "python3" else words[:1]), *words[1:], timeout=600)
@@ -291,7 +336,7 @@ def build(app, system, kind):
     if system == "linux":
         apt(*LINUX_BUILD, *LINUX_PACK, *app.get("linux.build", []))
     rust("--target", target)
-    run("cargo", "build", "--locked", "--release", "--target", target)
+    run("cargo", "build", "--locked", "--release", "--target", target, *features())
     run(sys.executable, "-B", HERE / "notices.py", target, "target/documents")
 
 
@@ -311,8 +356,9 @@ def check(app, system, kind):
         powershell("windows/test.ps1", "-Architecture", kind, "-Files", "dist")
     else:
         bash(f"{system}/test.sh", os.environ["APP_VERSION"], kind, "dist")
+    name = f"{system}-{kind}"
+    own_checks(app.get("test.files", []), system=name)
     if kind != "universal":
-        name = f"{system}-{kind}"
         if app.get("test.desktop-command"):
             run(sys.executable, "-B", HERE / "check_commands.py", name)
         own_checks(app.get("test.install", []), target=SYSTEMS[name][1],
@@ -327,8 +373,8 @@ def main():
         if command == "plan" and not rest:
             sys.stdout.write(plan(app))
             return
-        if command == "downloads" and not rest:
-            subprocess.run([sys.executable, "-B", HERE / "downloads.py"], check=True)
+        if command == "downloads" and rest in ([], ["latest"]):
+            subprocess.run([sys.executable, "-B", HERE / "downloads.py", *rest], check=True)
             return
         os.environ.update(environment(app, version()))
         if command == "test" and not rest:
