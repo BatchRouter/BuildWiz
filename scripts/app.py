@@ -148,7 +148,7 @@ def environment(app, number):
     """What the scripts for each system read."""
     slug = app["name"].lower()
     return {
-        "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
+        "BUILDWIZ": str(HERE), "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
         "APP_PROGRAMS": " ".join(programs(app)), "APP_WINDOW": window(app),
         "APP_HAS_COMMANDS": "1" if app.get("commands") else "", "APP_HAS_FLAT_ARCHIVES": "1" if flat(app) else "",
         **{f"APP_APPIMAGE_{kind}": appimage(app, f"linux-{kind}") for kind in ("x64", "arm64")},

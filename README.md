@@ -84,7 +84,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `test.desktop-command`, `test.install-restores` | For [an app with commands](#an-app-with-commands). |
 | `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
 
-An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
 
 ### An app with commands
 
