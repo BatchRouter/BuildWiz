@@ -56,7 +56,7 @@ SETTINGS = {
     "linux.needs": (list, False), "linux.build": (list, False), "linux.commands": (list, False),
     "linux.features": (list, False), "linux.replaces": (list, False),
     "windows.id": (str, "windows"), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
-    "windows.archives": (str, False), "windows.registry-key": (str, False), "windows.shortcut-id": (str, False),
+    "windows.archives": (str, False), "windows.program": (str, False), "windows.ewz-program": (str, False), "windows.registry-key": (str, False), "windows.shortcut-id": (str, False),
     "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False), "test.also": (list, False),
     "test.install": (list, False), "test.files": (list, False), "test.installer-uses-network": (bool, False),
     "test.desktop-command": (str, False), "test.install-restores": (list, False),
@@ -111,6 +111,9 @@ def settings(root=ROOT):
     for path in found.get("website", []):
         if Path(path).is_absolute() or not Path(path).parts or {"..", ".github", "packaging"} & set(Path(path).parts):
             raise ValueError(f"website can only have folders and files of the website, not {path}")
+    for key in "windows.program", "windows.ewz-program":
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*\.exe", found.get(key, "a.exe")):
+            raise ValueError(f"{key} must be the name of an .exe file")
     if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
         raise ValueError("test.desktop-command must start with one of the commands")
     return found

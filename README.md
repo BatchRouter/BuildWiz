@@ -85,6 +85,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `linux.commands`, `linux.features` | Programs that only Linux gets, and the Cargo features to build with there. |
 | `windows.id` | A new GUID in capitals. An app for Windows needs it. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
+| `windows.program`, `windows.ewz-program` | For [an app with packaging of its own](#an-app-with-packaging-of-its-own). |
 | `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`, which runs once for each kind of system. |
 | `test.also` | Kinds of systems, such as `linux`, where only the tests run because the app has no files for them. |
 | `test.files` | More commands to run on each system after its files in `dist` are checked, also for the app for every Mac. `{system}` stands for `linux-x64` or `macos-universal`, for example. |
@@ -160,7 +161,11 @@ files = ["example-macos-universal.tar.gz"]
 - `commands` names every program except the one in `window`.
 - The scripts can use the ones here, such as `"$BUILDWIZ/linux/appimage.sh"`, `"$BUILDWIZ/macos/installer.sh"` and `"$BUILDWIZ/windows/install-compiler.ps1"`. The pinned Rust and the usual Ubuntu packages are installed already.
 
-The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`.
+The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`. A system whose archive you leave out and do not make is not in the `.ewz`.
+
+On Windows it opens `<window>.exe`. Two settings under `[windows]` change that. `program` is the name of that file in your `.zip`, as in `"Example.exe"`. `ewz-program` is the name the file gets in the `.ewz`, for a program that does something else under another name.
+
+A file that `leave-out` names can still be made and checked in every build. It is deleted before the release, so taking its ending out of the list is enough to publish it.
 
 ### An app that was published before
 

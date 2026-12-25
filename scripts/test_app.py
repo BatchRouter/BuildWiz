@@ -61,6 +61,8 @@ class AppTest(unittest.TestCase):
             'archives = "testwiz-{version}"\n' + SETTINGS: "with {target} or {system} in it",
             'archives = "a/{target}"\n' + SETTINGS: "with {target} or {system} in it",
             SETTINGS.replace("[windows]", "[windows]\narchives = 'testwiz'"): "windows.archives must be",
+            SETTINGS + 'program = "../TestWiz.exe"\n': "windows.program must be",
+            SETTINGS + 'ewz-program = "TestWiz"\n': "windows.ewz-program must be",
             SETTINGS.replace('[linux]\ncategories = "Utility;"\n', ""): "needs linux.categories",
             SETTINGS + '[aliases]\nolder = "other"\n': "aliases needs .* older",
             SETTINGS + '[aliases]\ntestwiz = "testwiz"\n': "aliases needs .* testwiz",
@@ -278,6 +280,25 @@ class AppTest(unittest.TestCase):
             "windows-x64": "testwiz.exe", "windows-arm64": "testwiz.exe"})
         for source in recipe["sources"]:
             self.assertTrue((work / source["root"] / source["entry"]).exists())
+
+    def test_the_ewz_can_open_a_program_under_another_name(self):
+        self.write(SETTINGS + 'program = "TestWiz.exe"\newz-program = "TestWiz-Preview.exe"\n')
+        found = app.settings(self.root)
+        recipe, work = self.recipe(found, linux=["testwiz"], macos=["TestWiz.app/Contents/MacOS/testwiz"], windows=["TestWiz.exe", "Other.exe"])
+        self.assertEqual({source["entry"] for source in recipe["sources"]}, {"testwiz", "TestWiz.app", "TestWiz-Preview.exe"})
+        self.assertEqual({path.name for path in (work / "windows-x64").iterdir()}, {"TestWiz-Preview.exe", "Other.exe"})
+        self.assertEqual((work / "windows-x64/TestWiz-Preview.exe").read_text(), "TestWiz.exe")
+
+    def test_the_ewz_has_only_systems_with_an_archive(self):
+        self.write('leave-out = [".tar.gz"]\n' + SETTINGS)
+        found = app.settings(self.root)
+        inside = {"linux": ["testwiz"], "macos": ["TestWiz.app/Contents/MacOS/testwiz"], "windows": ["testwiz.exe"]}
+        self.assertEqual(len(self.recipe(found, **inside)[0]["sources"]), 6)
+        for system in "linux-x64", "linux-arm64":
+            (self.root / "dist" / app.archive(found, system)).unlink()
+        with tempfile.TemporaryDirectory() as work:
+            sources = ewz.recipe(found, "1.2.3", self.root / "dist", Path(work))["sources"]
+        self.assertEqual({source["target"] for source in sources}, {"macos-arm64", "macos-x64", "windows-x64", "windows-arm64"})
 
     def test_the_tag_is_the_version(self):
         with patch.dict(os.environ, {"GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "v1.2.3"}):
