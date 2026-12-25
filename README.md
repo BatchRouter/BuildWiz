@@ -49,7 +49,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
          contents: write # Only the job that publishes a tag uses it.
    ```
 3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. The install scripts can also be in `scripts/`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
-4. Link every file in `README.md` and in `docs/releases/<version>.md`. `python3 ../BuildWiz/scripts/app.py downloads` in the app's checkout prints a table with all of them. The build names each link that is missing.
+4. Link every file in `README.md` and in `docs/releases/<version>.md`. `python3 ../BuildWiz/scripts/app.py downloads` in the app's checkout prints a table with all of them, and `downloads latest` prints it with links to the newest release. The build names each link that is missing.
 5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
 
 `<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. The program is called `<name>` in small letters.
@@ -68,7 +68,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `systems` | Leave it out for all six: `linux-x64`, `linux-arm64`, `macos-apple-silicon`, `macos-intel`, `windows-x64`, `windows-arm64`. |
 | `git-libraries` | Repositories such as `example/library` that may supply libraries. Everything else has to come from crates.io. `Cargo.toml` names a full commit of each. |
 | `commands`, `window`, `archives` | For [an app with commands](#an-app-with-commands). |
-| `appimages`, `ewz-id`, `macos.app-in-archive` | For an app that was [published before](#an-app-that-was-published-before). |
+| `appimages`, `ewz-id`, `checksums`, `[aliases]`, `linux.replaces`, `macos.app-in-archive`, `macos.each-processor`, `windows.archives`, `windows.registry-key`, `windows.shortcut-id` | For an app that was [published before](#an-app-that-was-published-before). |
 | `leave-out` | Formats this app does not publish, by the end of their names: `[".pkg", ".rpm"]`. |
 | `mcpb` | For [an MCP server](#an-mcp-server). |
 | `preview` | `true` publishes each release as a [preview](#previews). |
@@ -77,14 +77,19 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `linux.section` | The section in the DEB. `utils` when left out. |
 | `linux.needs` | Packages it needs besides the window libraries. The name must be the same in DEB and RPM. |
 | `linux.build` | Ubuntu packages the build needs besides the usual ones. |
+| `linux.commands`, `linux.features` | Programs that only Linux gets, and the Cargo features to build with there. |
 | `windows.id` | A new GUID in capitals. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
 | `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`, which runs once for each kind of system. |
+| `test.also` | Kinds of systems, such as `linux`, where only the tests run because the app has no files for them. |
+| `test.files` | More commands to run on each system after its files in `dist` are checked, also for the app for every Mac. `{system}` stands for `linux-x64` or `macos-universal`, for example. |
 | `test.install` | More commands to run on all six systems, after the packages are checked. They replace the check of `install.sh` and `install.ps1` here. `{archive}` and `{target}` stand for the archive and its Rust target. |
 | `test.desktop-command`, `test.install-restores` | For [an app with commands](#an-app-with-commands). |
 | `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
 
-An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. Files in `packaging/linux/share` go to `/usr/share`, and to `share` in the Linux archive together with the menu entry and the icon. A menu entry there replaces the one that is made from the settings. `packaging/windows/setup.iss` adds sections to the setup.
+
+On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
 
 ### An app with commands
 
@@ -102,7 +107,7 @@ install = ["cargo test --locked --release --target {target}"]
 
 - `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml`, and prints its own name or `<name>` with the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup and the macOS `.pkg` put their folder on the `PATH`, and the AppImage runs them by name.
 - `window` names the program that the app menu starts, when that is not `<name>`. A program of its own can use `windows_subsystem = "windows"`, so Windows opens no terminal behind the window.
-- `archives` names the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`.
+- `archives` names the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`, and `{system}` the name here, such as `macos-intel`.
 - `test.desktop-command` is the command that opens the window. Set it when `install.sh` and `install.ps1` take a version tag and put the commands in place without a menu entry. [check_commands.py](scripts/check_commands.py) then checks the archive and those scripts.
 - `test.install` can run the tests again with the released programs, on every system.
 - `test.install-restores` names the systems, `linux`, `macos` or `windows`, where the install script puts every command back when it could not replace one of them.
@@ -115,7 +120,11 @@ People, install scripts and other tools know the names of files that are out alr
 
 - `archives` and `appimages` give the names of the `.tar.gz` and `.zip`, and of the `.AppImage`, as in `"hashwiz-{version}-{target}"`. An AppImage finds its updates by that name.
 - `ewz-id` is the id inside the `.ewz`, when it is not `id` in small letters. ExeWiz finds the installed copy by it.
-- `app-in-archive = true` under `[macos]` puts the `.app` in the macOS archives of an app with commands.
+- `checksums` is the name of the list with checksums, when it is not `SHA256SUMS`.
+- `[aliases]` has older names of programs, as in `findwiz = "searchwiz"`. They are links on Linux and macOS, and copies on Windows.
+- `replaces` under `[linux]` names older packages that the DEB and the RPM take the place of.
+- Under `[macos]`, `app-in-archive = true` puts the `.app` in the archives of an app with commands, and `each-processor = [".dmg", ".pkg"]` makes those also for Apple silicon and for Intel alone.
+- Under `[windows]`, `archives` names the `.zip` when it differs from the other archives. `registry-key` is the key under `HKCU\Software` where the setup remembers what it added to the `PATH`, and `shortcut-id` the AppUserModelID of the Start menu entry.
 
 ### An MCP server
 

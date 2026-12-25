@@ -2,11 +2,14 @@
 # Makes the macOS app, its archive, its disk image and its installer package. app.py runs it.
 #   bash package.sh <version> <apple-silicon|intel> <folder with the programs> <documents> <output folder>
 #   bash package.sh <version> universal <folder with both archives>
+# The image and the package are for every Mac, and also for one processor when the app asks for that.
 # The archive holds the app, or the programs themselves for most apps with commands.
 # The app has a local signature only. Apple has not checked it.
 set -euo pipefail
 version=$1 platform=$2
 here=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/version.sh
+source "$here/../version.sh"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 app=$stage/image/$APP_NAME.app
@@ -17,13 +20,15 @@ archive() {
     local name=APP_ARCHIVE_macos_${1//-/_}
     printf '%s' "${!name}"
 }
+link() { ln -s "$3" "$1/$2"; }
 # copy <programs> <documents> <folder for the programs> <folder for the documents>
 copy() {
     local file
     mkdir -p "$3" "$4"
     for file in $APP_PROGRAMS; do install -m 755 "$1/$file" "$3/"; done
+    older_names link "$3"
     for file in "$2"/*; do
-        if [[ " $APP_PROGRAMS " != *" ${file##*/} "* ]]; then install -m 644 "$file" "$4/"; fi
+        if [[ " $APP_PROGRAMS " != *" ${file##*/} "* && ! -L "$file" ]]; then install -m 644 "$file" "$4/"; fi
     done
 }
 # make_app <programs> <documents> <app>
@@ -64,7 +69,7 @@ else
         copy "$3" "$4" "$stage/flat" "$stage/flat"
         for program in $APP_PROGRAMS; do sign "$stage/flat/$program"; done
         (cd "$stage/flat" && tar -czf "$output/$(archive "$platform")" *)
-        exit
+        if [[ -z "$APP_EACH_PROCESSOR" ]]; then exit; fi
     fi
     make_app "$3" "$4" "$app"
 fi
@@ -75,29 +80,34 @@ done
 sign "$app"
 codesign --verify --deep --strict "$app"
 
-if [[ "$platform" != universal ]]; then
+if [[ "$platform" != universal && -z "$APP_HAS_FLAT_ARCHIVES" ]]; then
     tar -C "$stage/image" -czf "$output/$(archive "$platform")" "$APP_NAME.app"
-    exit
 fi
+case "$platform" in
+    universal) kinds='.dmg .pkg' processors=arm64,x86_64 ;;
+    apple-silicon) kinds=$APP_EACH_PROCESSOR processors=arm64 ;;
+    intel) kinds=$APP_EACH_PROCESSOR processors=x86_64 ;;
+esac
 
 # The package installs for every user of the Mac, and puts the commands on their PATH.
-root=$stage/root
-mkdir -p "$root/Applications"
-ditto "$app" "$root/Applications/$APP_NAME.app"
-if [[ -n "$APP_HAS_COMMANDS" ]]; then
-    mkdir -p "$root/private/etc/paths.d"
-    echo "/Applications/$APP_NAME.app/Contents/MacOS" > "$root/private/etc/paths.d/$APP_SLUG"
-fi
-pkgbuild --analyze --root "$root" "$stage/parts.plist"
-# Otherwise the installer looks for another copy of the app on the Mac and replaces that one.
-/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/parts.plist"
-pkgbuild --root "$root" --component-plist "$stage/parts.plist" --identifier "$APP_ID" --version "$version" \
-    --install-location / "$stage/app.pkg"
-cat > "$stage/Distribution" <<DISTRIBUTION
+make_package() {
+    local root=$stage/root
+    mkdir -p "$root/Applications"
+    ditto "$app" "$root/Applications/$APP_NAME.app"
+    if [[ -n "$APP_HAS_COMMANDS" ]]; then
+        mkdir -p "$root/private/etc/paths.d"
+        echo "/Applications/$APP_NAME.app/Contents/MacOS" > "$root/private/etc/paths.d/$APP_SLUG"
+    fi
+    pkgbuild --analyze --root "$root" "$stage/parts.plist"
+    # Otherwise the installer looks for another copy of the app on the Mac and replaces that one.
+    /usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/parts.plist"
+    pkgbuild --root "$root" --component-plist "$stage/parts.plist" --identifier "$APP_ID" --version "$version" \
+        --install-location / "$stage/app.pkg"
+    cat > "$stage/Distribution" <<DISTRIBUTION
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
     <title>$APP_NAME</title>
-    <options customize="never" hostArchitectures="arm64,x86_64"/>
+    <options customize="never" hostArchitectures="$processors"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <volume-check><allowed-os-versions><os-version min="$MACOSX_DEPLOYMENT_TARGET"/></allowed-os-versions></volume-check>
     <choices-outline><line choice="app"/></choices-outline>
@@ -105,15 +115,20 @@ cat > "$stage/Distribution" <<DISTRIBUTION
     <pkg-ref id="$APP_ID">app.pkg</pkg-ref>
 </installer-gui-script>
 DISTRIBUTION
-productbuild --distribution "$stage/Distribution" --package-path "$stage" "$output/$APP_SLUG-macos-universal.pkg"
-
-ln -s /Applications "$stage/image/Applications"
+    productbuild --distribution "$stage/Distribution" --package-path "$stage" "$output/$APP_SLUG-macos-$platform.pkg"
+}
 # The disk system of a hosted Mac is sometimes busy.
-for try in 1 2 3 4; do
-    if hdiutil create -ov -volname "$APP_NAME" -srcfolder "$stage/image" -fs HFS+ -format UDZO \
-        "$output/$APP_SLUG-macos-universal.dmg"; then
-        exit
-    fi
-    sleep $((try * 3))
-done
-exit 1
+make_image() {
+    local try
+    ln -s /Applications "$stage/image/Applications"
+    for try in 1 2 3 4; do
+        if hdiutil create -ov -volname "$APP_NAME" -srcfolder "$stage/image" -fs HFS+ -format UDZO \
+            "$output/$APP_SLUG-macos-$platform.dmg"; then
+            return
+        fi
+        sleep $((try * 3))
+    done
+    return 1
+}
+case " $kinds " in *' .pkg '*) make_package ;; esac
+case " $kinds " in *' .dmg '*) make_image ;; esac

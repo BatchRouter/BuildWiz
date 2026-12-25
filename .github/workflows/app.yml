@@ -272,7 +272,7 @@ jobs:
           run-id: ${{ needs.plan.outputs.passed }}
           github-token: ${{ github.token }}
       - if: needs.plan.outputs.passed != ''
-        run: cd dist && sha256sum --check --strict SHA256SUMS
+        run: cd dist && sha256sum --check --strict SHA256SUMS*
 
   publish:
     name: Publish the release
@@ -304,7 +304,7 @@ jobs:
           PRODUCT: ${{ github.event.repository.name }}
           PREVIEW: ${{ needs.plan.outputs.preview }}
         run: |
-          (cd dist && sha256sum --check --strict SHA256SUMS)
+          (cd dist && sha256sum --check --strict SHA256SUMS*)
           # A draft gets all files first, because a published release cannot change.
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease="$PREVIEW" --title "$PRODUCT $GITHUB_REF_NAME" \
             --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" dist/*

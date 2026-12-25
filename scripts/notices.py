@@ -261,7 +261,7 @@ def main():
     args = parser.parse_args()
     try:
         args.folder.mkdir(parents=True, exist_ok=True)
-        notices = render(args.target, release_packages(args.target, "", args.offline))
+        notices = render(args.target, release_packages(args.target, os.environ["APP_FEATURES"], args.offline))
         with (args.folder / "THIRD-PARTY-NOTICES.txt").open("w", encoding="utf-8", newline="\n") as out:
             out.write(notices)
         sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=ROOT, encoding="utf-8")

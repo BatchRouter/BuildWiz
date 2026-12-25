@@ -11,7 +11,7 @@ home="$stage/my \$home"
 mkdir -p "$stage/web" "$stage/bin" "$home"
 cp "$files/$archive" "$stage/web/"
 sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
-(cd "$stage/web" && sum "$archive" > SHA256SUMS)
+(cd "$stage/web" && sum "$archive" > "$APP_CHECKSUMS")
 
 # Gives install.sh this build's files. Only an app that says it needs the network gets anything else.
 real_curl=$(command -v curl)
