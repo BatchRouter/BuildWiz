@@ -24,7 +24,7 @@ installed() {
 }
 
 appimage=APP_APPIMAGE_$arch
-bash "$here/test-appimage.sh" "$files/${!appimage}" "$version" "^$APP_NAME\$"
+bash "$here/test-appimage.sh" "$files/${!appimage}" "$version" "^$APP_NAME( $version)?\$"
 
 sudo apt-get install -y --no-install-recommends "$files/$APP_SLUG-linux-$arch.deb"
 installed

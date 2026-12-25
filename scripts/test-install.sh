@@ -23,23 +23,36 @@ for word do
     last=\$word
 done
 if [ -z "\$url" ] && [ -n "$APP_INSTALLER_USES_NETWORK" ]; then exec '$real_curl' "\$@"; fi
-[ "\${url%/*}" = "$APP_REPOSITORY/releases/download/v$version" ] || exit 22
+case "\${url%/*}" in
+    "$APP_REPOSITORY/releases/download/v$version" | "$APP_REPOSITORY/releases/latest/download") ;;
+    *) exit 22 ;;
+esac
 name=\${url##*/}
 if [ -f "$stage/web/\$name" ]; then exec cp "$stage/web/\$name" "\$out"; fi
 cp "$files/\$name" "\$out"
 if [ -e "$stage/damaged" ]; then echo damaged >> "\$out"; fi
 SH
 chmod +x "$stage/bin/curl"
-run() { env -u XDG_DATA_HOME HOME="$home" PATH="$stage/bin:/usr/bin:/bin:/usr/sbin:/sbin" sh "$APP_ROOT/install.sh" --version "v$version"; }
+run() { env -u XDG_DATA_HOME HOME="$home" PATH="$stage/bin:/usr/bin:/bin:/usr/sbin:/sbin" sh "$APP_ROOT/install.sh" "$@"; }
+refuses() {
+    touch "$stage/damaged"
+    if run --version "v$version"; then
+        echo 'install.sh accepted a damaged download.' >&2
+        return 1
+    fi
+    rm "$stage/damaged"
+}
 
-# Half of the script does nothing.
+# Half of the script does nothing, and a damaged download too.
 lines=$(wc -l < "$APP_ROOT/install.sh")
 for part in $((lines / 2)) $((lines - 1)); do
     head -n "$part" "$APP_ROOT/install.sh" | HOME="$home" PATH="$stage/bin:/usr/bin:/bin" sh -s -- --version "v$version" 2>/dev/null || true
     [[ -z "$(ls -A "$home")" ]]
 done
+refuses
+[[ -z "$(ls -A "$home")" ]]
 
-run
+run --version "v$version"
 if [[ "$(uname -s)" == Darwin ]]; then
     program="$home/Applications/$APP_NAME.app/Contents/MacOS/$APP_SLUG"
     codesign --verify --deep --strict "$home/Applications/$APP_NAME.app"
@@ -56,12 +69,8 @@ print(GLib.shell_parse_argv(command)[1][0])' "$entry")" == "$program" ]]
 fi
 [[ "$("$program" --version)" == "$APP_SLUG $version" ]]
 if [[ -f "$APP_ROOT/packaging/check-install.sh" ]]; then bash "$APP_ROOT/packaging/check-install.sh" "$program" "$home"; fi
-# A second run updates in place, and a damaged download changes nothing.
+# Without a version it takes the newest release. A second run updates in place, and a damaged download changes nothing.
 run
-touch "$stage/damaged"
-if run; then
-    echo 'install.sh accepted a damaged download.' >&2
-    exit 1
-fi
+refuses
 [[ "$("$program" --version)" == "$APP_SLUG $version" ]]
 echo 'install.sh passed.'
