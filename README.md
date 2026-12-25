@@ -82,6 +82,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `linux.section` | The section in the DEB. `utils` when left out. |
 | `linux.needs` | Packages it needs besides the window libraries. The name must be the same in DEB and RPM. |
 | `linux.build` | Ubuntu packages the build needs besides the usual ones. |
+| `linux.ubuntu` | The Ubuntu that builds the Linux files. `22.04` when left out, so they also run on older systems. `"24.04"` is for an app that needs newer libraries. |
 | `linux.commands`, `linux.features` | Programs that only Linux gets, and the Cargo features to build with there. |
 | `windows.id` | A new GUID in capitals. An app for Windows needs it. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |

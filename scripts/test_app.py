@@ -61,6 +61,7 @@ class AppTest(unittest.TestCase):
             'archives = "testwiz-{version}"\n' + SETTINGS: "with {target} or {system} in it",
             'archives = "a/{target}"\n' + SETTINGS: "with {target} or {system} in it",
             SETTINGS.replace("[windows]", "[windows]\narchives = 'testwiz'"): "windows.archives must be",
+            SETTINGS.replace("[linux]", "[linux]\nubuntu = '20.04'"): "linux.ubuntu can be",
             SETTINGS + 'program = "../TestWiz.exe"\n': "windows.program must be",
             SETTINGS + 'ewz-program = "TestWiz"\n': "windows.ewz-program must be",
             SETTINGS.replace('[linux]\ncategories = "Utility;"\n', ""): "needs linux.categories",
@@ -239,6 +240,13 @@ class AppTest(unittest.TestCase):
         tests, builds = app.jobs(found)
         self.assertEqual([len(tests[kind]) for kind in ("linux", "windows", "macos")], [1, 1, 0])
         self.assertEqual([len(builds[kind]) for kind in ("linux", "windows", "macos")], [0, 1, 0])
+
+    def test_linux_files_can_come_from_a_newer_ubuntu(self):
+        for text, ending in {SETTINGS: "22.04", SETTINGS.replace("[linux]", "[linux]\nubuntu = '24.04'"): "24.04"}.items():
+            self.write(text)
+            builds = app.jobs(app.settings(self.root))[1]
+            self.assertEqual([build["runner"] for build in builds["linux"]], [f"ubuntu-{ending}", f"ubuntu-{ending}-arm"])
+            self.assertEqual(builds["windows"][0]["runner"], "windows-2022")
 
     def test_a_format_can_be_left_out(self):
         self.write('leave-out = [".AppImage", ".pkg", ".ewz"]\n' + SETTINGS)
