@@ -58,8 +58,7 @@ if [[ "$platform" == universal ]]; then
     check_app "$app"
 else
     archive=APP_ARCHIVE_macos_${platform//-/_}
-    archive=${!archive}
-    tar -xzf "$files/$archive" -C "$stage"
+    tar -xzf "$files/${!archive}" -C "$stage"
     app=$stage/$APP_NAME.app programs=$app/Contents/MacOS kinds=$APP_EACH_PROCESSOR
     if [[ -n "$APP_HAS_FLAT_ARCHIVES" ]]; then
         programs=$stage
@@ -71,7 +70,7 @@ else
 fi
 swift "$here/window.swift" "$programs/$APP_WINDOW" "$stage/home"
 if [[ "$platform" != universal && -z "$APP_HAS_INSTALL_TEST" ]]; then
-    bash "$here/../test-install.sh" "$version" "$files" "$archive"
+    bash "$here/../test-install.sh" "$version" "$files"
 fi
 
 if [[ " $kinds " == *' .dmg '* ]]; then

@@ -37,5 +37,4 @@ installed
 sudo rpm -e "$APP_SLUG"
 test ! -e "$icon"
 
-archive=APP_ARCHIVE_linux_$arch
-if [[ -z "$APP_HAS_INSTALL_TEST" ]]; then bash "$here/../test-install.sh" "$version" "$files" "${!archive}"; fi
+if [[ -z "$APP_HAS_INSTALL_TEST" ]]; then bash "$here/../test-install.sh" "$version" "$files"; fi
