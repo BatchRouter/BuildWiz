@@ -28,7 +28,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
 
 ## Add an app
 
-1. Write `packaging/app.toml`. [SortWiz's](https://github.com/BatchRouter/SortWiz/blob/dev/packaging/app.toml) is an example.
+1. Write `packaging/app.toml`. [SortWiz's](https://github.com/BatchRouter/SortWiz/blob/dev/packaging/app.toml) is an example of a new app, [SearchWiz's](https://github.com/BatchRouter/SearchWiz/blob/dev/packaging/app.toml) of one with several programs, and [ZipWiz's](https://github.com/BatchRouter/ZipWiz/blob/dev/packaging/app.toml) of one with packaging of its own.
 2. Write `.github/workflows/build.yml`. Take the commit of the [newest version](https://github.com/BatchRouter/BuildWiz/tags):
 
    ```yaml
@@ -43,7 +43,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.1.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -184,7 +184,7 @@ With `preview = true` a release is marked as a prerelease on GitHub and never be
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.1.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -192,8 +192,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.2.0 -m "Say what changed" <commit on main>
-git push origin v1.2.0
+git tag -a v1.4.0 -m "Say what changed" <commit on main>
+git push origin v1.4.0
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
@@ -258,7 +258,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.0.0
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.3.0
    permissions:
      contents: write
      packages: read
