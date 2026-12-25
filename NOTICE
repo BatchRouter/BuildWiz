@@ -1,0 +1,9 @@
+BuildWiz
+Copyright (c) BuildWiz contributors
+
+BuildWiz is a BatchRouter project. https://batchrouter.com
+
+scripts/third-party holds license texts of other projects. The builds add them
+to an app's documents when a library left its own text out.
+scripts/linux/appimage-runtime-LICENSE.txt belongs to the AppImage runtime.
+https://github.com/AppImage/type2-runtime

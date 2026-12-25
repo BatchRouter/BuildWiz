@@ -1,3 +1,173 @@
 # BuildWiz
 
-BuildWiz tests a Rust desktop app and builds every file people download, for Windows, Linux and macOS.
+BuildWiz tests a Rust desktop app and builds every file people download, for Windows, Linux and macOS. It installs, opens and removes each package before a release goes out. The build runs on GitHub, and your app needs two small files for it.
+
+| System | Files |
+| --- | --- |
+| Linux x64 and ARM64 | `.deb`, `.rpm`, `.AppImage` with `.zsync`, `.tar.gz` |
+| macOS | `.dmg` for every Mac, `.tar.gz` for Apple silicon and for Intel |
+| Windows x64 and ARM64 | setup program, `.zip` |
+| All of them | `<Name>-Setup.ewz`, `install.sh`, `install.ps1`, `SHA256SUMS` |
+
+The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
+
+The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
+
+## When it builds
+
+A pull request and a version tag start it. A push to `dev` or `main` does not.
+
+The same source is built once. After everything passed, the files are kept for 30 days under the id of the source tree, a hash over every file in the repository. The pull request from `dev` to `main` and the tag usually have that same tree. They then take the tested files and finish in a minute or two. When one file differs, or the files are gone, everything is built again.
+
+This leaves out one thing: a release is not tested again on machines that GitHub changed in the meantime. To do that, start the workflow by hand on the branch. It then always builds.
+
+The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives only with a new version of this setup.
+
+## Add an app
+
+1. Write `packaging/app.toml`. [SortWiz's](https://github.com/BatchRouter/SortWiz/blob/dev/packaging/app.toml) is an example.
+2. Write `.github/workflows/build.yml`. Take the commit of the [newest version](https://github.com/BatchRouter/BuildWiz/tags):
+
+   ```yaml
+   name: Build and release
+   on:
+     pull_request:
+       branches: [main]
+     push:
+       tags: ['v*']
+     workflow_dispatch:
+   permissions:
+     contents: read
+   jobs:
+     app:
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.0.0
+       permissions:
+         actions: read
+         contents: write # Only the job that publishes a tag uses it.
+   ```
+3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
+4. Link every file in `README.md` and in `docs/releases/<version>.md`. The build names each link that is missing.
+5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
+
+`<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. The program is called `<name>` in small letters.
+
+To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` has to be the same.
+
+### Settings
+
+| Setting | Meaning |
+| --- | --- |
+| `name` | The app's name, with letters and digits only. The file names come from it. |
+| `id` | A name that no other app has, such as `com.example.App`. Never change it afterwards. |
+| `publisher` | Who makes the app: `Example <hello@example.com>`. |
+| `publisher-url` | The publisher's website. The app's repository when left out. |
+| `summary`, `description` | The short and the long text in the packages. Break the long one at about 72 characters. |
+| `systems` | Leave it out for all six: `linux-x64`, `linux-arm64`, `macos-apple-silicon`, `macos-intel`, `windows-x64`, `windows-arm64`. |
+| `git-libraries` | Repositories such as `example/library` that may supply libraries. Everything else has to come from crates.io. `Cargo.toml` names a full commit of each. |
+| `linux.categories` | Where the app menu shows it. |
+| `linux.comment` | The text in the app menu, when it is not the summary. |
+| `linux.section` | The section in the DEB. `utils` when left out. |
+| `linux.needs` | Packages it needs besides the window libraries. The name must be the same in DEB and RPM. |
+| `linux.build` | Ubuntu packages the build needs besides the usual ones. |
+| `windows.id` | A new GUID in capitals. Never change it afterwards: an update finds the installed copy by it. |
+| `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
+| `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`. |
+| `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
+
+An app can have `packaging/check-install.sh` and `packaging/check-install.ps1` to check more after an install. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+
+## Raise the version
+
+An app names a full commit SHA, with the version behind it:
+
+```yaml
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.0.0
+```
+
+The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
+
+To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
+
+```sh
+git tag -a v1.1.0 -m "Say what changed" <commit on main>
+git push origin v1.1.0
+```
+
+Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
+
+## Run it on another computer
+
+In the app's checkout, with Python 3.11 or later and rustup:
+
+```sh
+python3 ../BuildWiz/scripts/app.py all macos intel
+```
+
+It does what the workflow does for that system and leaves the files in `dist`. On Linux it installs packages with `sudo`, and on every system the checks install and remove the app, so use a computer for tests. On a Mac somebody has to be logged in, because the check opens the app's window.
+
+## Use your own Macs
+
+Anyone can open a pull request on a public repository, so it should never get a job on your Macs. A private repository builds the same source instead and leaves the files on a prerelease in a separate public repository. The app's build waits for them:
+
+```yaml
+    with:
+      mac-files: ${{ vars.MAC_FILES }}
+```
+
+`MAC_FILES` names that separate repository. Without the variable, GitHub's Macs do everything and nothing waits. With it:
+
+- The build waits 15 minutes for a Mac to pick up the source, and at most 50 minutes for its files. Linux and Windows build in the meantime.
+- GitHub's Macs do whatever is still missing after that, or failed. A pull request from a fork always goes to GitHub's Macs.
+- Files belong to one exact source tree. A branch that is behind `dev` does not match, so its build uses GitHub's Macs.
+- The Mac tests still run on GitHub's newest macOS, until the Apple silicon files come from your Mac. Yours runs the tests before it builds.
+
+The private repository does this in a checkout of the app, with the BuildWiz commit that the app names in its `build.yml`:
+
+| Where | Command |
+| --- | --- |
+| Linux, first | `own_macs.py start <repository> macos-intel` |
+| The Mac | `app.py test`, then `app.py all macos intel` |
+| Linux, with the Mac's files in `dist` | `own_macs.py send <repository> macos-intel` |
+
+Only the two Linux steps need a token, with write access to the separate repository alone. `send` without a file in `dist` tells the build that the Mac failed.
+
+## An app in a private repository
+
+[installers.yml](.github/workflows/installers.yml) is for an app that brings its own build commands, such as an Electron app. It builds on your own machines and publishes previews. A public repository cannot use it.
+
+A pull request builds and checks. A run by hand on `dev` with `publish` builds, puts every file on a draft release, and publishes it as a prerelease when the draft has exactly the right files. The version comes from `package.json` and the text from `CHANGELOG.md`.
+
+The app keeps three small files:
+
+1. `packaging/app.toml`:
+
+   ```toml
+   name = "Example"
+   checksums = "SHA256SUMS"
+
+   [linux]
+   run = ["pnpm run package", "node scripts/check-package.mjs"]
+   files = ["Example-{version}-linux-x64.deb"]
+   ```
+
+   `[windows]` and `[macos]` take the same two lists. Linux machines build for Windows, with Wine.
+2. `.github/actions/installers/action.yml`, which installs what those commands need.
+3. A workflow that calls the shared one:
+
+   ```yaml
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.0.0
+   permissions:
+     contents: write
+     packages: read
+   with:
+     linux: <label of your Linux machines>
+     mac: ${{ vars.<variable with the label of your Mac> }}
+     files: <folder the installers end up in>
+     publish: ${{ inputs.publish || false }}
+   ```
+
+Without a label for the Mac, the macOS files are left out and the run says so.
+
+## License
+
+BuildWiz is under the [Apache License 2.0](LICENSE). It started as the build of the Wiz apps by [BatchRouter](https://batchrouter.com).
