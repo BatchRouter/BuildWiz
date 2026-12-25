@@ -1,4 +1,7 @@
-; package.ps1 gives Name, Slug, Window, Guid, Publisher, PublisherUrl, Repository, AppRoot and the four below, and sometimes AfterInstall and Commands.
+; package.ps1 gives Name, Slug, Window, Guid, Publisher, PublisherUrl, Repository, RegistryKey, AppRoot and the four below,
+; and sometimes AfterInstall, Commands and ShortcutId.
+; An app can add sections in its own packaging/windows/setup.iss, which is read at the end. Its code can use the same
+; events as the code here with an attribute: <event('CurStepChanged')>.
 #ifndef Version
   #error Version is required
 #endif
@@ -49,7 +52,11 @@ WizardStyle=modern
 Source: "{#PackageDir}\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
+#ifdef ShortcutId
+Name: "{userprograms}\{#Name}"; Filename: "{app}\{#Window}.exe"; WorkingDir: "{app}"; AppUserModelID: "{#ShortcutId}"
+#else
 Name: "{userprograms}\{#Name}"; Filename: "{app}\{#Window}.exe"; WorkingDir: "{app}"
+#endif
 
 [Run]
 Filename: "{app}\{#Window}.exe"; Description: "Open {#Name}"; Flags: nowait postinstall skipifsilent
@@ -62,7 +69,7 @@ Filename: "{app}\{#Slug}.exe"; Parameters: "{#AfterInstall}"; StatusMsg: "{#Afte
 [Code]
 const
   EnvKey = 'Environment';
-  InstallKey = 'Software\{#Name}\Installer';
+  InstallKey = 'Software\{#RegistryKey}\Installer';
   PathEntryName = 'OwnedPathEntry';
   PathAbsentName = 'OriginalPathAbsent';
 
@@ -146,7 +153,7 @@ begin
   RegDeleteValue(HKCU, InstallKey, PathEntryName);
   RegDeleteValue(HKCU, InstallKey, PathAbsentName);
   RegDeleteKeyIfEmpty(HKCU, InstallKey);
-  RegDeleteKeyIfEmpty(HKCU, 'Software\{#Name}');
+  RegDeleteKeyIfEmpty(HKCU, 'Software\{#RegistryKey}');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -170,4 +177,11 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then RemoveFromUserPath;
 end;
+#endif
+
+#define More AppRoot + "\packaging\windows\setup.iss"
+#if FileExists(More)
+[Messages]
+; This ends the code above, where a line like this one is a mistake.
+  #include More
 #endif

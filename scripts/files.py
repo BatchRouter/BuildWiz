@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Finish a release: add the install scripts, SHA256SUMS and the .ewz, and check that nothing is
+"""Finish a release: add the install scripts, the checksums and the .ewz, and check that nothing is
 missing or too much. `app.py finish` runs it in the app's checkout, with all files in dist.
 """
 
@@ -15,8 +15,6 @@ import app as setup
 import ewz
 import mcpb
 
-LIST = "SHA256SUMS"
-SCRIPTS = ("install.sh", "install.ps1")
 
 
 def script(name, root=setup.ROOT):
@@ -27,7 +25,7 @@ def script(name, root=setup.ROOT):
 def problems(app, version, dist, root):
     """What is missing from the release or its documents, and what is too much."""
     found = {path.name for path in dist.iterdir()}
-    wanted = setup.files(app) | {*SCRIPTS, LIST}
+    wanted = setup.files(app) | setup.scripts(app) | {setup.checksums(app)}
     wrong = [f"{name} is missing" for name in sorted(wanted - found)]
     wrong += [f"{name} does not belong here" for name in sorted(found - wanted)]
     wrong += [f"{name} is empty" for name in sorted(wanted & found) if not (dist / name).stat().st_size]
@@ -42,7 +40,7 @@ def problems(app, version, dist, root):
 
 def main():
     app, version, dist, root = setup.settings(), os.environ["APP_VERSION"], Path("dist").resolve(), Path.cwd()
-    for name in SCRIPTS:
+    for name in setup.scripts(app):
         shutil.copyfile(script(name, root), dist / name)
     if app.get("mcpb"):
         mcpb.make(app, version, dist)
@@ -52,7 +50,7 @@ def main():
         if setup.left_out(app, path.name):
             path.unlink()
     sums = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in dist.iterdir()}
-    (dist / LIST).write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)), encoding="ascii")
+    (dist / setup.checksums(app)).write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)), encoding="ascii")
     if wrong := problems(app, version, dist, root):
         sys.exit("\n".join(wrong))
     print(f"{len(sums) + 1} files of {app['name']} {version} are complete.")
