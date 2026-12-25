@@ -181,5 +181,7 @@ end;
 
 #define More AppRoot + "\packaging\windows\setup.iss"
 #if FileExists(More)
+[Messages]
+; This ends the code above, where a line like this one is a mistake.
   #include More
 #endif

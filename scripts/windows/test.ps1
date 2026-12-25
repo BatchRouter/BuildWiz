@@ -29,7 +29,7 @@ function Assert-Programs([string] $Folder) {
         $says = (& (Join-Path $Folder "$program.exe") --version | Out-String).Trim()
         if ($says -notin ($programs | ForEach-Object { "$_ $version" })) { throw "$program in $Folder says '$says'." }
     }
-    foreach ($pair in -split $env:APP_ALIASES) {
+    foreach ($pair in (-split $env:APP_ALIASES).Where({ $_ })) {
         $old, $program = $pair -split '=' | ForEach-Object { Get-FileHash -LiteralPath (Join-Path $Folder "$_.exe") }
         if ($old.Hash -ne $program.Hash) { throw "$pair in ${Folder}: these are different programs." }
     }

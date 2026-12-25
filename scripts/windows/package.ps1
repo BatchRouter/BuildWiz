@@ -12,7 +12,7 @@ $folder = (New-Item -ItemType Directory -Force -Path $Output).FullName
 $stage = [IO.Directory]::CreateTempSubdirectory("$name-package-")
 try {
     foreach ($program in -split $env:APP_PROGRAMS) { Copy-Item -LiteralPath (Join-Path $Programs "$program.exe") -Destination $stage }
-    foreach ($pair in -split $env:APP_ALIASES) {
+    foreach ($pair in (-split $env:APP_ALIASES).Where({ $_ })) {
         $old, $program = $pair -split '='
         Copy-Item -LiteralPath (Join-Path $stage "$program.exe") -Destination (Join-Path $stage "$old.exe")
     }
