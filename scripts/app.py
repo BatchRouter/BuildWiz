@@ -53,8 +53,8 @@ SETTINGS = {
     "linux.needs": (list, False), "linux.build": (list, False),
     "windows.id": (str, True), "windows.after-install": (str, False), "windows.after-install-text": (str, False),
     "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False),
-    **{f"test.{system}": (list, False) for system in SYSTEMS}, "test.install": (list, False),
-    "test.installer-uses-network": (bool, False), "test.desktop-command": (str, False), "test.install-restores": (list, False),
+    "test.install": (list, False), "test.installer-uses-network": (bool, False),
+    "test.desktop-command": (str, False), "test.install-restores": (list, False),
 }
 
 
@@ -152,6 +152,8 @@ def environment(app, number):
         "APP_HAS_INSTALL_TEST": "1" if app.get("test.install") or app.get("test.desktop-command") else "",
         "MACOSX_DEPLOYMENT_TARGET": "11.0", "RUSTUP_TOOLCHAIN": RUST, "CARGO_TERM_COLOR": "always",
         "PYTHONDONTWRITEBYTECODE": "1",
+        # The program then needs no separate Visual C++ runtime.
+        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" else {}),
     }
 
 
@@ -273,10 +275,7 @@ def build(app, system, kind):
     if system == "linux":
         apt(*LINUX_BUILD, *LINUX_PACK, *app.get("linux.build", []))
     rust("--target", target)
-    more = {}
-    if system == "windows":  # The program then needs no separate Visual C++ runtime.
-        more["env"] = os.environ | {"RUSTFLAGS": "-C target-feature=+crt-static"}
-    run("cargo", "build", "--locked", "--release", "--target", target, **more)
+    run("cargo", "build", "--locked", "--release", "--target", target)
     run(sys.executable, "-B", HERE / "notices.py", target, "target/documents")
 
 
@@ -300,7 +299,7 @@ def check(app, system, kind):
         name = f"{system}-{kind}"
         if app.get("test.desktop-command"):
             run(sys.executable, "-B", HERE / "check_commands.py", name)
-        own_checks(app.get("test.install", []) + app.get(f"test.{name}", []), target=SYSTEMS[name][1],
+        own_checks(app.get("test.install", []), target=SYSTEMS[name][1],
                    archive=str(Path("dist", archive(app, name))))
 
 
