@@ -9,7 +9,7 @@ BuildWiz tests a Rust desktop app and builds every file people download, for Win
 | Windows x64 and ARM64 | setup program, `.zip` |
 | All of them | `<Name>-Setup.ewz`, `install.sh`, `install.ps1`, `SHA256SUMS` |
 
-The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
+The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. The archives can have [names of their own](#an-app-with-commands). [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
 
 The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
 
@@ -45,7 +45,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
          actions: read
          contents: write # Only the job that publishes a tag uses it.
    ```
-3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
+3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. The install scripts can also be in `scripts/`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
 4. Link every file in `README.md` and in `docs/releases/<version>.md`. The build names each link that is missing.
 5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
 
@@ -64,6 +64,8 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `summary`, `description` | The short and the long text in the packages. Break the long one at about 72 characters. |
 | `systems` | Leave it out for all six: `linux-x64`, `linux-arm64`, `macos-apple-silicon`, `macos-intel`, `windows-x64`, `windows-arm64`. |
 | `git-libraries` | Repositories such as `example/library` that may supply libraries. Everything else has to come from crates.io. `Cargo.toml` names a full commit of each. |
+| `commands`, `window`, `archives` | For [an app with commands](#an-app-with-commands). |
+| `preview` | `true` publishes each release as a [preview](#previews). |
 | `linux.categories` | Where the app menu shows it. |
 | `linux.comment` | The text in the app menu, when it is not the summary. |
 | `linux.section` | The section in the DEB. `utils` when left out. |
@@ -72,9 +74,33 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `windows.id` | A new GUID in capitals. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
 | `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`. |
+| `test.install` | The app's own checks of its install scripts, which then replace the ones here. `{archive}` and `{target}` stand for the archive and its Rust target. |
 | `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
 
 An app can have `packaging/check-install.sh` and `packaging/check-install.ps1` to check more after an install. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+
+### An app with commands
+
+Some apps are also used in a terminal, under one or more names:
+
+```toml
+commands = ["hwz"]
+window = "hashwiz-desktop"
+archives = "hashwiz-{version}-{target}"
+
+[test]
+install = ["python3 packaging/test_install.py --target {target} {archive}"]
+```
+
+- `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml` and prints its own name and the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup puts its folder on the user's `PATH`, and the AppImage runs them by name.
+- `window` names the program that the app menu starts, when that is not `<name>`. A program of its own can use `windows_subsystem = "windows"`, so Windows opens no terminal behind the window.
+- `archives` keeps the old names of the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`.
+
+With `commands`, the macOS archives hold the programs side by side, so an install script can take them out. The `.app` is in the `.dmg` and the `.ewz`.
+
+### Previews
+
+With `preview = true` a release is marked as a prerelease on GitHub and never becomes the newest one. Links to `releases/latest` keep pointing at the last real release, and so do the updates of the AppImage. Take the line out for the first real release.
 
 ## Raise the version
 

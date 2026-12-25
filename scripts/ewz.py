@@ -2,11 +2,15 @@
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+
+import app as setup
 
 # https://github.com/BatchRouter/ExeWiz/releases. Raise both together.
 EXEWIZ = "0.5.1"
@@ -36,15 +40,38 @@ def exewiz(folder):
     return folder / "exewiz/ewiz"
 
 
+def add_commands(app, version, folder, system):
+    """ExeWiz looks for ewz-cli when someone uses a package in a terminal, and opens only an .app on a Mac."""
+    ending = ".exe" * system.startswith("windows")
+    files = list(folder.iterdir())
+    shutil.copy(folder / (app["commands"][0] + ending), folder / f"ewz-cli{ending}")
+    if system.startswith("macos"):
+        contents = folder / f"{app['name']}.app/Contents"
+        for name in ("MacOS", "Resources"):
+            (contents / name).mkdir(parents=True)
+        for file in files:
+            file.rename(contents / ("MacOS" if file.name in setup.programs(app) else "Resources") / file.name)
+        icon = f"{app['name'].lower()}.icns"
+        shutil.copy(setup.ROOT / "assets" / icon, contents / "Resources" / icon)
+        text = (setup.HERE / "macos/Info.plist").read_text(encoding="utf-8")
+        for key, value in {"VERSION": version, "NAME": app["name"], "SLUG": app["name"].lower(), "ID": app["id"],
+                           "WINDOW": setup.window(app), "MINIMUM": os.environ["MACOSX_DEPLOYMENT_TARGET"]}.items():
+            text = text.replace(f"@{key}@", value)
+        (contents / "Info.plist").write_text(text, encoding="utf-8")
+
+
 def recipe(app, version, dist, work):
     """What ewiz pack reads: one folder and one program for each system."""
     slug, sources = app["name"].lower(), []
     for system in sorted(app["systems"], key=TARGETS.get):
         target, windows = TARGETS[system], system.startswith("windows")
-        unpack(dist / f"{slug}-{system}{'.zip' if windows else '.tar.gz'}", work / target)
-        entry = f"{app['name']}.app" if system.startswith("macos") else slug + ".exe" * windows
-        if entry.endswith(".exe"):
-            (work / target / entry).chmod(0o755)
+        unpack(dist / setup.archive(app, system), work / target)
+        if windows:
+            for program in (work / target).glob("*.exe"):
+                program.chmod(0o755)
+        if app.get("commands"):
+            add_commands(app, version, work / target, system)
+        entry = f"{app['name']}.app" if system.startswith("macos") else setup.window(app) + ".exe" * windows
         sources.append({"target": target, "root": target, "entry": entry})
     return {"id": app["id"].lower(), "name": app["name"], "version": version, "mode": "install", "sources": sources}
 

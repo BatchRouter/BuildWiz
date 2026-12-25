@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Makes the Linux files: a portable archive, an AppImage, a DEB and an RPM. app.py runs it.
-#   bash package.sh <version> <x64|arm64> <program> <documents> <output folder>
+#   bash package.sh <version> <x64|arm64> <folder with the programs> <documents> <output folder>
 set -euo pipefail
-version=$1 arch=$2 program=$(realpath "$3") documents=$(realpath "$4")
+version=$1 arch=$2 programs=$(realpath "$3") documents=$(realpath "$4")
 mkdir -p "$5"
 output=$(realpath "$5")
 here=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -12,7 +12,7 @@ case "$arch" in
     arm64) deb_arch=arm64 rpm_arch=aarch64 ;;
     *) echo "Unknown architecture: $arch" >&2; exit 2 ;;
 esac
-[[ "$("$program" --version)" == "$APP_SLUG $version" ]]
+for program in $APP_PROGRAMS; do [[ "$("$programs/$program" --version)" == "$program $version" ]]; done
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 entry=$stage/$APP_ID.desktop
@@ -21,7 +21,7 @@ cat > "$entry" <<ENTRY
 Type=Application
 Name=$APP_NAME
 Comment=$APP_COMMENT
-Exec=$APP_SLUG
+Exec=$APP_WINDOW
 Icon=$APP_ID
 Terminal=false
 Categories=$APP_CATEGORIES
@@ -30,17 +30,19 @@ desktop-file-validate "$entry"
 
 kit=$stage/kit
 mkdir "$kit"
-install -m 755 "$program" "$kit/$APP_SLUG"
+for program in $APP_PROGRAMS; do install -m 755 "$programs/$program" "$kit/"; done
 install -m 644 "$documents"/* "$kit/"
-bash "$here/appimage.sh" "$kit" "$entry" "$icon" "$APP_SLUG" "$arch" \
+bash "$here/appimage.sh" "$kit" "$entry" "$icon" "$APP_WINDOW" "$arch" \
     "$version" "$output/$APP_SLUG-linux-$arch.AppImage"
 # install.sh puts these two in place.
 install -m 644 "$entry" "$kit/"
 install -m 644 "$icon" "$kit/$APP_ID.svg"
-tar -C "$kit" --owner=0 --group=0 --sort=name -czf "$output/$APP_SLUG-linux-$arch.tar.gz" .
+archive=APP_ARCHIVE_linux_$arch
+# Names without ./ in front, so an install script can take out one program.
+(cd "$kit" && tar --owner=0 --group=0 --sort=name -czf "$output/${!archive}" -- *)
 
 tree=$stage/tree
-install -Dm 755 "$program" "$tree/usr/bin/$APP_SLUG"
+for program in $APP_PROGRAMS; do install -Dm 755 "$programs/$program" "$tree/usr/bin/$program"; done
 install -Dm 644 "$entry" "$tree/usr/share/applications/$APP_ID.desktop"
 install -Dm 644 "$icon" "$tree/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 install -d "$tree/usr/share/doc/$APP_SLUG"
@@ -92,7 +94,7 @@ mkdir -p "%{buildroot}"
 cp -a "$tree/usr" "%{buildroot}/"
 
 %files
-%{_bindir}/$APP_SLUG
+$(for program in $APP_PROGRAMS; do echo "%{_bindir}/$program"; done)
 %{_datadir}/applications/$APP_ID.desktop
 %{_datadir}/icons/hicolor/scalable/apps/$APP_ID.svg
 %{_datadir}/doc/$APP_SLUG

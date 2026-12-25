@@ -24,17 +24,26 @@ if [[ "$platform" == universal ]]; then
     [[ -n "$mounted" && "$(readlink "$mounted/Applications")" == /Applications ]]
     ditto "$mounted/$APP_NAME.app" "$stage/$APP_NAME.app"
 else
-    tar -xzf "$files/$APP_SLUG-macos-$platform.tar.gz" -C "$stage"
+    archive=APP_ARCHIVE_macos_${platform//-/_}
+    archive=${!archive}
+    tar -xzf "$files/$archive" -C "$stage"
 fi
 
-contents=$stage/$APP_NAME.app/Contents
-codesign --verify --deep --strict "$stage/$APP_NAME.app"
-[[ "$(plutil -extract CFBundleIdentifier raw -o - "$contents/Info.plist")" == "$APP_ID" ]]
-[[ "$(plutil -extract CFBundleShortVersionString raw -o - "$contents/Info.plist")" == "$version" ]]
-[[ "$("$contents/MacOS/$APP_SLUG" --version)" == "$APP_SLUG $version" ]]
-cmp "$APP_ROOT/assets/$APP_SLUG.icns" "$contents/Resources/$APP_SLUG.icns"
-cmp "$APP_ROOT/LICENSE" "$contents/Resources/LICENSE"
-swift "$here/window.swift" "$contents/MacOS/$APP_SLUG" "$stage/home"
-if [[ "$platform" != universal ]]; then
-    bash "$here/../test-install.sh" "$version" "$files" "$APP_SLUG-macos-$platform.tar.gz"
+if [[ "$platform" != universal && -n "$APP_HAS_COMMANDS" ]]; then
+    programs=$stage documents=$stage
+    for program in $APP_PROGRAMS; do codesign --verify --strict "$programs/$program"; done
+else
+    contents=$stage/$APP_NAME.app/Contents
+    programs=$contents/MacOS documents=$contents/Resources
+    codesign --verify --deep --strict "$stage/$APP_NAME.app"
+    [[ "$(plutil -extract CFBundleIdentifier raw -o - "$contents/Info.plist")" == "$APP_ID" ]]
+    [[ "$(plutil -extract CFBundleShortVersionString raw -o - "$contents/Info.plist")" == "$version" ]]
+    [[ "$(plutil -extract CFBundleExecutable raw -o - "$contents/Info.plist")" == "$APP_WINDOW" ]]
+    cmp "$APP_ROOT/assets/$APP_SLUG.icns" "$documents/$APP_SLUG.icns"
+fi
+for program in $APP_PROGRAMS; do [[ "$("$programs/$program" --version)" == "$program $version" ]]; done
+cmp "$APP_ROOT/LICENSE" "$documents/LICENSE"
+swift "$here/window.swift" "$programs/$APP_WINDOW" "$stage/home"
+if [[ "$platform" != universal && -z "$APP_HAS_INSTALL_TEST" ]]; then
+    bash "$here/../test-install.sh" "$version" "$files" "$archive"
 fi

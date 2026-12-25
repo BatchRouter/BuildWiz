@@ -37,7 +37,7 @@ def problems(app, version, dist, root):
 def main():
     app, version, dist, root = setup.settings(), os.environ["APP_VERSION"], Path("dist").resolve(), Path.cwd()
     for name in SCRIPTS:
-        shutil.copyfile(root / name, dist / name)
+        shutil.copyfile(next(path for path in (root / name, root / "scripts" / name) if path.is_file()), dist / name)
     ewz.make(app, version, dist)
     sums = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in dist.iterdir()}
     (dist / LIST).write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)), encoding="ascii")

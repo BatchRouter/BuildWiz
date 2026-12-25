@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import plistlib
 import sys
 import tarfile
 import tempfile
@@ -50,6 +51,11 @@ class AppTest(unittest.TestCase):
             SETTINGS.replace("com.example.TestWiz", "TestWiz"): "id must look like",
             SETTINGS.replace(" <hello@example.com>", ""): "publisher must look like",
             SETTINGS.replace('name = "TestWiz"', 'name = "Test Wiz"'): "letters and digits",
+            'commands = ["tw; rm"]\n' + SETTINGS: "not a program name",
+            'window = "../tw"\n' + SETTINGS: "not a program name",
+            'archives = "testwiz-{version}"\n' + SETTINGS: "with {target} in it",
+            'archives = "a/{target}"\n' + SETTINGS: "with {target} in it",
+            'preview = "yes"\n' + SETTINGS: "preview in .* must be",
         }.items():
             self.write(text)
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
@@ -66,22 +72,54 @@ class AppTest(unittest.TestCase):
             with self.subTest(address=address), self.assertRaisesRegex(ValueError, "needs repository"):
                 app.repository(self.root)
 
-    def test_the_ewz_has_one_program_for_each_system(self):
-        found = app.settings(self.root)
+    def recipe(self, found, **inside):
+        """The recipe and its folder, from archives that hold these files on each kind of system."""
         dist, work = self.root / "dist", self.root / "work"
         dist.mkdir()
         for system in app.SYSTEMS:
-            kind = system.split("-")[0]
-            inside = {"linux": "testwiz", "macos": "TestWiz.app/Contents/MacOS/testwiz", "windows": "testwiz.exe"}[kind]
-            if kind == "windows":
-                with zipfile.ZipFile(dist / f"testwiz-{system}.zip", "w") as file:
-                    file.writestr(inside, system)
+            names, path = inside[system.split("-")[0]], dist / app.archive(found, system)
+            if path.suffix == ".zip":
+                with zipfile.ZipFile(path, "w") as file:
+                    for name in names:
+                        file.writestr(name, name)
             else:
-                with tarfile.open(dist / f"testwiz-{system}.tar.gz", "w:gz") as file:
-                    member = tarfile.TarInfo(inside)
-                    member.size, member.mode = len(system), 0o755
-                    file.addfile(member, io.BytesIO(system.encode()))
-        recipe = ewz.recipe(found, "1.2.3", dist, work)
+                with tarfile.open(path, "w:gz") as file:
+                    for name in names:
+                        member = tarfile.TarInfo(name)
+                        member.size, member.mode = len(name), 0o755
+                        file.addfile(member, io.BytesIO(name.encode()))
+        return ewz.recipe(found, "1.2.3", dist, work), work
+
+    def test_an_app_with_commands(self):
+        self.write('commands = ["tw"]\nwindow = "testwiz-desktop"\narchives = "testwiz-{version}-{target}"\n' + SETTINGS)
+        found = app.settings(self.root)
+        self.assertEqual(app.programs(found), ["testwiz", "tw", "testwiz-desktop"])
+        (self.root / "assets").mkdir()
+        (self.root / "assets/testwiz.icns").write_text("icon")
+        programs = app.programs(found)
+        with patch.object(app, "version", return_value="1.2.3"), patch.object(app, "ROOT", self.root), \
+                patch.dict(os.environ, {"MACOSX_DEPLOYMENT_TARGET": "11.0"}):
+            self.assertEqual(app.archive(found, "macos-intel"), "testwiz-1.2.3-x86_64-apple-darwin.tar.gz")
+            self.assertEqual(app.archive(found, "windows-x64"), "testwiz-1.2.3-x86_64-pc-windows-msvc.zip")
+            self.assertIn("testwiz-linux-x64.deb", app.files(found))
+            recipe, work = self.recipe(found, linux=[*programs, "LICENSE"], macos=[*programs, "LICENSE"],
+                                       windows=[f"{name}.exe" for name in programs])
+        self.assertEqual({source["target"]: source["entry"] for source in recipe["sources"]}, {
+            "linux-x64": "testwiz-desktop", "linux-arm64": "testwiz-desktop", "macos-arm64": "TestWiz.app",
+            "macos-x64": "TestWiz.app", "windows-x64": "testwiz-desktop.exe", "windows-arm64": "testwiz-desktop.exe"})
+        self.assertEqual((work / "linux-x64/ewz-cli").read_text(), "tw")
+        self.assertEqual((work / "windows-x64/ewz-cli.exe").read_text(), "tw.exe")
+        self.assertEqual({path.name for path in (work / "macos-x64").iterdir()}, {"TestWiz.app", "ewz-cli"})
+        contents = work / "macos-x64/TestWiz.app/Contents"
+        self.assertEqual({path.name for path in (contents / "MacOS").iterdir()}, set(programs))
+        self.assertEqual({path.name for path in (contents / "Resources").iterdir()}, {"LICENSE", "testwiz.icns"})
+        plist = plistlib.loads((contents / "Info.plist").read_bytes())
+        self.assertEqual((plist["CFBundleExecutable"], plist["CFBundleIdentifier"], plist["CFBundleShortVersionString"]),
+                         ("testwiz-desktop", "com.example.TestWiz", "1.2.3"))
+
+    def test_the_ewz_has_one_program_for_each_system(self):
+        found = app.settings(self.root)
+        recipe, work = self.recipe(found, linux=["testwiz"], macos=["TestWiz.app/Contents/MacOS/testwiz"], windows=["testwiz.exe"])
         self.assertEqual(recipe["id"], "com.example.testwiz")
         self.assertEqual({source["target"]: source["entry"] for source in recipe["sources"]}, {
             "linux-x64": "testwiz", "linux-arm64": "testwiz", "macos-arm64": "TestWiz.app", "macos-x64": "TestWiz.app",

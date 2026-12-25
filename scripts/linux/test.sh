@@ -7,14 +7,13 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 icon=/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg
 
 installed() {
-    [[ "$("/usr/bin/$APP_SLUG" --version)" == "$APP_SLUG $version" ]]
+    for program in $APP_PROGRAMS; do [[ "$("/usr/bin/$program" --version)" == "$program $version" ]]; done
     desktop-file-validate "/usr/share/applications/$APP_ID.desktop"
     cmp "$APP_ROOT/assets/$APP_SLUG.svg" "$icon"
     test -s "/usr/share/doc/$APP_SLUG/THIRD-PARTY-NOTICES.txt"
 }
 
-bash "$here/test-appimage.sh" "$files/$APP_SLUG-linux-$arch.AppImage" "$APP_SLUG" \
-    "$APP_SLUG $version" "^$APP_NAME\$"
+bash "$here/test-appimage.sh" "$files/$APP_SLUG-linux-$arch.AppImage" "$version" "^$APP_NAME\$"
 
 sudo apt-get install -y --no-install-recommends "$files/$APP_SLUG-linux-$arch.deb"
 installed
@@ -27,4 +26,5 @@ installed
 sudo rpm -e "$APP_SLUG"
 test ! -e "$icon"
 
-bash "$here/../test-install.sh" "$version" "$files" "$APP_SLUG-linux-$arch.tar.gz"
+archive=APP_ARCHIVE_linux_$arch
+if [[ -z "$APP_HAS_INSTALL_TEST" ]]; then bash "$here/../test-install.sh" "$version" "$files" "${!archive}"; fi

@@ -39,7 +39,9 @@ def tag(app):
 
 
 def file(app, system):
-    return f"{app['name'].lower()}-{system}" + (".dmg" if system == "macos-universal" else ".tar.gz")
+    if system == "macos-universal":
+        return f"{app['name'].lower()}-{system}.dmg"
+    return setup.archive(app, system)
 
 
 def systems(app):

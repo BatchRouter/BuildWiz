@@ -38,6 +38,7 @@ jobs:
       universal: ${{ steps.plan.outputs.universal }}
       tree: ${{ steps.plan.outputs.tree }}
       passed: ${{ steps.plan.outputs.passed }}
+      preview: ${{ steps.plan.outputs.preview }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -301,12 +302,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: ${{ github.event.repository.name }}
+          PREVIEW: ${{ needs.plan.outputs.preview }}
         run: |
           (cd dist && sha256sum --check --strict SHA256SUMS)
           # A draft gets all files first, because a published release cannot change.
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$PRODUCT $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease="$PREVIEW" --title "$PRODUCT $GITHUB_REF_NAME" \
             --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" dist/*
           gh release view "$GITHUB_REF_NAME" --json assets \
             --jq '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' | LC_ALL=C sort > uploaded
           (cd dist && sha256sum -- *) | LC_ALL=C sort | diff - uploaded
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          # A preview never becomes the newest release.
+          if [[ "$PREVIEW" == true ]]; then latest=false; else latest=true; fi
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$latest"
