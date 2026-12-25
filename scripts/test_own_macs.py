@@ -12,7 +12,8 @@ import app as setup
 import own_macs
 
 APP = {"name": "TestWiz", "systems": list(setup.SYSTEMS)}
-INTEL, APPLE, BOTH = "testwiz-macos-intel.tar.gz", "testwiz-macos-apple-silicon.tar.gz", "testwiz-macos-universal.dmg"
+INTEL, APPLE = "testwiz-macos-intel.tar.gz", "testwiz-macos-apple-silicon.tar.gz"
+IMAGE, PACKAGE = "testwiz-macos-universal.dmg", "testwiz-macos-universal.pkg"
 
 
 class OwnMacsTest(unittest.TestCase):
@@ -35,7 +36,8 @@ class OwnMacsTest(unittest.TestCase):
 
     def test_waits_only_while_files_can_still_come(self):
         everything = ["macos-intel", "macos-apple-silicon", "macos-universal"]
-        self.assertEqual(self.waited((everything, {INTEL: "a", APPLE: "b", BOTH: "c"})), (sorted(everything), 0))
+        files = {INTEL: "a", APPLE: "b", IMAGE: "c"}
+        self.assertEqual(self.waited((everything, files), (everything, files | {PACKAGE: "d"})), (sorted(everything), 30))
         # Only the Intel Mac takes part.
         self.assertEqual(self.waited(None, (["macos-intel"], {}), (["macos-intel"], {INTEL: "a"})), (["macos-intel"], 60))
         # It failed: do not wait for it any longer.

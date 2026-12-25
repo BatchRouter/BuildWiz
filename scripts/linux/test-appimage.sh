@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 # Check an AppImage's update information, then its commands and window, both mounted and unpacked.
-# APP_NAME and APP_REPOSITORY come from app.py.
-#   bash test-appimage.sh <AppImage> <command> <expected --version output> <window title regex>
+# APP_NAME, APP_PROGRAMS and APP_REPOSITORY come from app.py.
+#   bash test-appimage.sh <AppImage> <version> <window title regex>
 set -euo pipefail
 
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/version.sh
+source "$here/../version.sh"
 image=$(realpath "$1")
-command=$2
-version=$3
-title=$4
+version=$2
+title=$3
 stage=$(mktemp -d)
-# The app can still be saving a download while it ends.
-trap 'rm -rf -- "$stage" 2>/dev/null || { sleep 3; rm -rf -- "$stage"; }' EXIT
-mkdir -p "$stage/a folder" "$stage/home"
-mkdir -m 700 "$stage/runtime"
+trap 'rm -rf -- "$stage"' EXIT
+mkdir "$stage/a folder"
 
 file=${image##*/}
 (cd "$stage" && "$image" --appimage-extract '*.desktop' >/dev/null)
 entry=$(cat "$stage"/squashfs-root/*.desktop)
 grep -Fxq "X-AppImage-Name=$APP_NAME" <<< "$entry"
 grep -Fxq "Name=$APP_NAME" <<< "$entry"
-grep -Fxq "X-AppImage-Version=${version##* }" <<< "$entry"
+grep -Fxq "X-AppImage-Version=$version" <<< "$entry"
 grep -Fxq "X-AppImage-UpdateURL=$APP_REPOSITORY" <<< "$entry"
 IFS='|' read -r kind owner name tag pattern < <("$image" --appimage-updateinformation)
 [[ "$kind|https://github.com/$owner/$name|$tag" == "gh-releases-zsync|$APP_REPOSITORY|latest" ]]
@@ -34,7 +34,7 @@ echo 'Update information passed.'
 # A path with a space also covers quoting in AppRun.
 cp "$image" "$stage/a folder/App.AppImage"
 image="$stage/a folder/App.AppImage"
-ln -s "$image" "$stage/$command"
+for program in $APP_PROGRAMS; do ln -s "$image" "$stage/$program"; done
 
 for unpack in '' 1; do
     if [[ -z "$unpack" ]] && { [[ ! -w /dev/fuse ]] || ! command -v fusermount3 >/dev/null; }; then
@@ -42,21 +42,10 @@ for unpack in '' 1; do
         continue
     fi
     if [[ -n "$unpack" ]]; then export APPIMAGE_EXTRACT_AND_RUN=1; else unset APPIMAGE_EXTRACT_AND_RUN; fi
-    [[ "$("$image" "$command" --version)" == "$version" ]]
-    [[ "$("$stage/$command" --version)" == "$version" ]]
-    env -u WAYLAND_DISPLAY HOME="$stage/home" XDG_RUNTIME_DIR="$stage/runtime" LIBGL_ALWAYS_SOFTWARE=1 \
-        xvfb-run -a bash -se -- "$image" "$title" <<'LAUNCH'
-"$1" &
-app=$!
-trap 'kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT
-for ((attempt = 0; attempt < 120; attempt++)); do
-    kill -0 "$app"
-    # The display is private to this check, so any matching window belongs to the AppImage.
-    if xdotool search --onlyvisible --name "$2" >/dev/null 2>&1; then exit 0; fi
-    sleep 0.25
-done
-echo 'The AppImage did not display a window.' >&2
-exit 1
-LAUNCH
+    for program in $APP_PROGRAMS; do
+        right_version "$program" "$image" "$program"
+        right_version "$program" "$stage/$program"
+    done
+    bash "$here/window.sh" "$title" "$image"
     printf 'Commands and window passed (%s).\n' "$([[ -n "$unpack" ]] && echo unpacked || echo mounted)"
 done
