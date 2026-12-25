@@ -5,7 +5,7 @@
     <key>CFBundleDisplayName</key>
     <string>@NAME@</string>
     <key>CFBundleExecutable</key>
-    <string>@SLUG@</string>
+    <string>@WINDOW@</string>
     <key>CFBundleIconFile</key>
     <string>@SLUG@.icns</string>
     <key>CFBundleIdentifier</key>

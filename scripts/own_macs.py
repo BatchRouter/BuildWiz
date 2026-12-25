@@ -38,8 +38,10 @@ def tag(app):
     return f"{app['name']}-{tree}"
 
 
-def file(app, system):
-    return f"{app['name'].lower()}-{system}" + (".dmg" if system == "macos-universal" else ".tar.gz")
+def names(app, system):
+    if system == "macos-universal":
+        return [f"{app['name'].lower()}-{system}.dmg", f"{app['name'].lower()}-{system}.pkg"]
+    return [setup.archive(app, system)]
 
 
 def systems(app):
@@ -69,20 +71,21 @@ def start(app, repository, *promised):
 
 
 def send(app, repository, system):
-    path = Path("dist") / file(app, system)
-    if not path.is_file():
-        path = Path(f"{system}.failed")
-        path.write_text("The build or a test failed.\n", encoding="utf-8")
-    gh("release", "upload", tag(app), str(path), "--repo", repository, "--clobber")
+    paths = [Path("dist") / name for name in names(app, system)]
+    if not all(path.is_file() for path in paths):
+        paths = [Path(f"{system}.failed")]
+        paths[0].write_text("The build or a test failed.\n", encoding="utf-8")
+    gh("release", "upload", tag(app), *map(str, paths), "--repo", repository, "--clobber")
 
 
 def wait(app, look, now=time.monotonic, sleep=time.sleep):
-    """The systems whose files are there, each with its hash. Stops when no other one can still come."""
+    """The systems whose files are all there, each with their hashes. Stops when no other one can still come."""
     wanted, name, began = systems(app), tag(app), now()
     while True:
         there = look(name)
         promised, files = there or (wanted, {})
-        ready = {system: files[file(app, system)] for system in wanted if file(app, system) in files}
+        ready = {system: {name: files[name] for name in names(app, system)} for system in wanted
+                 if files.keys() >= set(names(app, system))}
         coming = [system for system in wanted if system in promised and system not in ready and f"{system}.failed" not in files]
         if not coming or now() - began > (FINISHED if there else PICKED_UP):
             return ready
@@ -92,10 +95,10 @@ def wait(app, look, now=time.monotonic, sleep=time.sleep):
 def fetch(app, repository):
     """Downloads what is ready to dist and writes the jobs that are left for GitHub's Macs."""
     ready = wait(app, lambda name: release(repository, name))
-    for system, digest in ready.items():
-        gh("release", "download", tag(app), "--repo", repository, "--pattern", file(app, system), "--dir", "dist", "--clobber")
-        if "sha256:" + hashlib.sha256((Path("dist") / file(app, system)).read_bytes()).hexdigest() != digest:
-            raise ValueError(f"{file(app, system)} is damaged")
+    for name, digest in [pair for found in ready.values() for pair in found.items()]:
+        gh("release", "download", tag(app), "--repo", repository, "--pattern", name, "--dir", "dist", "--clobber")
+        if "sha256:" + hashlib.sha256((Path("dist") / name).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"{name} is damaged")
     tests, builds = setup.jobs(app)
     outputs = {
         "ready": json.dumps(sorted(ready)),
