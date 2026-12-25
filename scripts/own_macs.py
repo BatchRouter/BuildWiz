@@ -38,12 +38,6 @@ def tag(app):
     return f"{app['name']}-{tree}"
 
 
-def names(app, system):
-    """The files of a release that come from one kind of Mac."""
-    archive = "" if system == "macos-universal" else setup.archive(app, system)
-    return sorted(name for name in setup.files(app) if name == archive or name.startswith(f"{app['name'].lower()}-{system}."))
-
-
 def systems(app):
     """What a Mac makes for this app."""
     return [name for name in app["systems"] if name.startswith("macos")] + ["macos-universal"] * setup.universal(app)
@@ -71,7 +65,7 @@ def start(app, repository, *promised):
 
 
 def send(app, repository, system):
-    paths = [Path("dist") / name for name in names(app, system)]
+    paths = [Path("dist") / name for name in setup.files_of(app, system)]
     if not all(path.is_file() for path in paths):
         paths = [Path(f"{system}.failed")]
         paths[0].write_text("The build or a test failed.\n", encoding="utf-8")
@@ -84,8 +78,8 @@ def wait(app, look, now=time.monotonic, sleep=time.sleep):
     while True:
         there = look(name)
         promised, files = there or (wanted, {})
-        ready = {system: {name: files[name] for name in names(app, system)} for system in wanted
-                 if files.keys() >= set(names(app, system))}
+        ready = {system: {name: files[name] for name in setup.files_of(app, system)} for system in wanted
+                 if files.keys() >= set(setup.files_of(app, system))}
         coming = [system for system in wanted if system in promised and system not in ready and f"{system}.failed" not in files]
         if not coming or now() - began > (FINISHED if there else PICKED_UP):
             return ready

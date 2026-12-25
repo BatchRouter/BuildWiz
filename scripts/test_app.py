@@ -289,10 +289,12 @@ class AppTest(unittest.TestCase):
         def artifact(run, head, expired=False):
             return {"expired": expired, "workflow_run": {"id": run, "repository_id": 1, "head_repository_id": head}}
 
-        def found(event, *artifacts):
-            answer = SimpleNamespace(stdout=json.dumps({"artifacts": artifacts}))
+        def found(event, *artifacts, ended="success"):
+            def answer(words, **more):
+                return SimpleNamespace(stdout=json.dumps({"artifacts": artifacts} if "/artifacts?" in words[2] else {"conclusion": ended}))
+
             with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": "a/b"}), \
-                    patch.object(app.subprocess, "run", return_value=answer):
+                    patch.object(app.subprocess, "run", answer):
                 return app.passed_run("abc")
 
         self.assertEqual(found("push", artifact(7, 1)), "7")
@@ -300,6 +302,62 @@ class AppTest(unittest.TestCase):
         self.assertEqual(found("push", artifact(5, 2)), "")
         self.assertEqual(found("push"), "")
         self.assertEqual(found("workflow_dispatch", artifact(7, 1)), "")
+        # A job of the app itself failed, or is still busy with the files.
+        for ended in "failure", None:
+            self.assertEqual(found("push", artifact(7, 1), ended=ended), "")
+
+    def test_an_app_with_its_own_packaging(self):
+        needed = SETTINGS.split("[linux]")[0]
+        extra = ["testwiz-linux-x64-cli.tar.gz", "testwiz-windows-arm64-cli.zip", "testwiz-macos-universal.tar.gz"]
+        text = f'more-jobs = true\nleave-out = [".zsync", "install.ps1"]\n{needed}[test]\nlinux = ["true"]\n[own]\nfiles = {json.dumps(extra)}\n'
+        commands = {kind: f'{kind} = ["python3 {kind}.py {{system}} {{target}} {{version}}"]\n' for kind in ("linux", "macos", "windows", "universal")}
+        for kind in commands:
+            self.write(text + "".join(commands[name] for name in commands if name != kind))
+            with self.assertRaisesRegex(ValueError, f"needs own.{kind}"):
+                app.settings(self.root)
+        self.write(text + "".join(commands.values()))
+        found = app.settings(self.root)
+        names = app.files(found)
+        self.assertLessEqual({*extra, "testwiz-linux-x64.AppImage", "testwiz-macos-universal.pkg"}, names)
+        self.assertFalse([name for name in names if name.endswith(".zsync")])
+        self.assertEqual(app.files_of(found, "linux-x64"), sorted(name for name in names if "linux-x64" in name))
+        self.assertEqual(len(app.files_of(found, "linux-x64")), 5)
+        self.assertEqual({name for system in [*found["systems"], "macos-universal"] for name in app.files_of(found, system)},
+                         names - {"TestWiz-Setup.ewz"})
+        self.assertEqual([len(tests) for tests in app.jobs(found)[0].values()], [1, 0, 0])
+        self.assertEqual(app.programs({**found, "commands": ["tw"], "window": "testwiz-desktop"}), ["tw", "testwiz-desktop"])
+        table = downloads.table(found, "1.2.3", "https://github.com/example/testwiz")
+        self.assertFalse([name for name in names if f"/{name})" not in table])
+
+        ran = []
+        with patch.object(app, "run", lambda *words, **more: ran.append(words[1:])), patch.object(app, "apt"), \
+                patch.object(app, "rust"), patch.dict(os.environ, {"APP_VERSION": "1.2.3"}):
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(self.root)
+            for step in app.build, app.pack:
+                step(found, "macos", "intel")
+            app.pack(found, "macos", "universal")
+            with self.assertRaisesRegex(ValueError, "did not make testwiz-macos-intel.tar.gz"):
+                app.check(found, "macos", "intel")
+            Path("dist/testwiz-macos-intel.tar.gz").write_text("x")
+            app.check(found, "macos", "intel")
+        self.assertEqual(ran, [("macos.py", "macos-intel", "x86_64-apple-darwin", "1.2.3"), ("universal.py", "{system}", "{target}", "1.2.3")])
+
+    def test_a_tag_waits_for_the_jobs_of_the_app_itself(self):
+        self.write("more-jobs = true\n" + SETTINGS)
+        found = app.settings(self.root)
+        with patch.object(app, "passed_run", return_value=""), patch.object(app, "version", return_value="1.2.3"):
+            with patch.dict(os.environ, {"GITHUB_REF_TYPE": "branch"}):
+                self.assertIn("passed=\n", app.plan(found))
+            with patch.dict(os.environ, {"GITHUB_REF_TYPE": "tag"}), self.assertRaisesRegex(ValueError, "before a release"):
+                app.plan(found)
+
+    def test_a_workspace_says_what_its_packages_share(self):
+        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\nlicense = "MIT"\n')
+        self.assertEqual(app.version(self.root), "1.2.3")
+        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\nlicense = "MIT"\n'
+                                              '[package]\nversion.workspace = true\nlicense = "ISC"\n')
+        self.assertEqual((app.version(self.root), app.cargo(self.root)["license"]), ("1.2.3", "ISC"))
 
     def test_a_release_is_complete_and_linked(self):
         self.write('systems = ["linux-x64", "windows-x64"]\n' + SETTINGS)

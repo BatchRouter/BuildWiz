@@ -4,6 +4,8 @@ older_names() {
     local pair
     for pair in $APP_ALIASES; do "$@" "${pair%%=*}" "${pair#*=}"; done
 }
+# older_names same_program <folder>: each older name is a link to its program.
+same_program() { [[ "$1/$2" -ef "$1/$3" ]]; }
 # right_version <program> <command>: the command must print the name of one of the app's programs, and the version.
 right_version() {
     local says
