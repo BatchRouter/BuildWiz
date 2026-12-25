@@ -57,8 +57,16 @@ class AppTest(unittest.TestCase):
             SETTINGS.replace('name = "TestWiz"', 'name = "Test Wiz"'): "letters and digits",
             'commands = ["tw; rm"]\n' + SETTINGS: "not a program name",
             'window = "../tw"\n' + SETTINGS: "not a program name",
-            'archives = "testwiz-{version}"\n' + SETTINGS: "with {target} in it",
-            'archives = "a/{target}"\n' + SETTINGS: "with {target} in it",
+            'archives = "testwiz-{version}"\n' + SETTINGS: "with {target} or {system} in it",
+            'archives = "a/{target}"\n' + SETTINGS: "with {target} or {system} in it",
+            SETTINGS.replace("[windows]", "[windows]\narchives = 'testwiz'"): "windows.archives must be",
+            SETTINGS.replace('[linux]\ncategories = "Utility;"\n', ""): "needs linux.categories",
+            SETTINGS + '[aliases]\nolder = "other"\n': "aliases needs .* older",
+            SETTINGS + '[aliases]\ntestwiz = "testwiz"\n': "aliases needs .* testwiz",
+            SETTINGS + '[aliases]\n"a b" = "testwiz"\n': "not a program name",
+            'checksums = "sums.txt"\n' + SETTINGS: "must start with SHA256SUMS",
+            SETTINGS + '[macos]\neach-processor = [".zip"]\n': "each-processor can have",
+            SETTINGS + '[test]\nalso = ["bsd"]\n': "test.also can have",
             SETTINGS + '\n[test]\ndesktop-command = "tw desktop"\n': "one of the commands",
             'leave-out = "pkg"\n' + SETTINGS: "must be a list",
             'preview = "yes"\n' + SETTINGS: "preview in .* must be",
@@ -132,11 +140,13 @@ class AppTest(unittest.TestCase):
             for guide in "README.md", "docs/releases/1.2.3.md":
                 (self.root / guide).write_text(table)
             (self.root / "dist").mkdir()
-            for name in app.files(settings) | {*files.SCRIPTS, files.LIST}:
+            for name in app.files(settings) | {"install.sh", "install.ps1", "SHA256SUMS"}:
                 (self.root / "dist" / name).write_text("x")
             self.assertEqual(files.problems(settings, "1.2.3", self.root / "dist", self.root), [])
             self.assertLess(table.index(".ewz)"), table.index("-setup.exe"))
             left = downloads.table({**settings, "leave-out": [".deb", ".rpm"]}, "1.2.3", "https://github.com/example/testwiz")
+            newest = downloads.table(settings, "1.2.3", "https://github.com/example/testwiz", latest=True)
+        self.assertEqual(newest, table.replace("/download/v1.2.3/", "/latest/download/"))
         self.assertNotIn(".deb", left)
         self.assertIn("| Linux x64 |  | [AppImage]", left)
 
@@ -187,6 +197,45 @@ class AppTest(unittest.TestCase):
                 file.addfile(member, io.BytesIO(body))
         inside = check_commands.content(path, {"tw"}, "x86_64-apple-darwin", "TestWiz.app")
         self.assertEqual(inside.keys(), {"tw", "LICENSE", "THIRD-PARTY-NOTICES.txt"})
+
+    def test_an_app_with_older_names_and_more_files(self):
+        self.write('commands = ["tw"]\narchives = "testwiz-{system}"\nchecksums = "SHA256SUMS.txt"\n' + SETTINGS.replace(
+            "[linux]", '[aliases]\nold = "testwiz"\nold-search = "search"\n[linux]\ncommands = ["search"]').replace(
+            "[windows]", '[windows]\narchives = "testwiz-{system}-portable"')
+            + '[macos]\napp-in-archive = true\neach-processor = [".dmg"]\n')
+        found = app.settings(self.root)
+        self.assertEqual(app.programs(found, "linux"), ["testwiz", "tw", "search"])
+        self.assertEqual(app.programs(found, "macos"), ["testwiz", "tw"])
+        self.assertEqual(app.aliases(found, "linux"), {"old": "testwiz", "old-search": "search"})
+        self.assertEqual(app.aliases(found, "windows"), {"old": "testwiz"})
+        names = app.files(found)
+        self.assertLessEqual({"testwiz-linux-x64.tar.gz", "testwiz-windows-arm64-portable.zip", "testwiz-macos-intel.dmg",
+                              "testwiz-macos-intel.tar.gz", "testwiz-macos-universal.pkg"}, names)
+        self.assertNotIn("testwiz-macos-intel.pkg", names)
+        table = downloads.table(found, "1.2.3", "https://github.com/example/testwiz")
+        self.assertFalse([name for name in {*names, "SHA256SUMS.txt"} if f"/{name})" not in table and not name.endswith(".zsync")])
+        dist, work = self.root / "dist", self.root / "work"
+        dist.mkdir()
+        with tarfile.open(dist / "testwiz-linux-x64.tar.gz", "w:gz") as file:
+            for name in "testwiz", "tw", "search":
+                member = tarfile.TarInfo(name)
+                member.size, member.mode = len(name), 0o755
+                file.addfile(member, io.BytesIO(name.encode()))
+            link = tarfile.TarInfo("old")
+            link.type, link.linkname = tarfile.SYMTYPE, "testwiz"
+            file.addfile(link)
+        ewz.recipe({**found, "systems": ["linux-x64"]}, "1.2.3", dist, work)
+        self.assertFalse((work / "linux-x64/old").is_symlink())
+        self.assertEqual((work / "linux-x64/old").read_text(), "testwiz")
+
+    def test_an_app_for_windows_only(self):
+        self.write('systems = ["windows-x64"]\n' + SETTINGS.replace('[linux]\ncategories = "Utility;"\n', "") + '[test]\nalso = ["linux"]\n')
+        found = app.settings(self.root)
+        self.assertEqual(app.scripts(found), {"install.ps1"})
+        self.assertEqual(app.files(found), {"TestWiz-Setup.ewz", "testwiz-windows-x64.zip", "testwiz-windows-x64-setup.exe"})
+        tests, builds = app.jobs(found)
+        self.assertEqual([len(tests[kind]) for kind in ("linux", "windows", "macos")], [1, 1, 0])
+        self.assertEqual([len(builds[kind]) for kind in ("linux", "windows", "macos")], [0, 1, 0])
 
     def test_a_format_can_be_left_out(self):
         self.write('leave-out = [".AppImage", ".pkg", ".ewz"]\n' + SETTINGS)

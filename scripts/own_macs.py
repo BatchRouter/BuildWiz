@@ -39,9 +39,9 @@ def tag(app):
 
 
 def names(app, system):
-    if system == "macos-universal":
-        return [f"{app['name'].lower()}-{system}.dmg", f"{app['name'].lower()}-{system}.pkg"]
-    return [setup.archive(app, system)]
+    """The files of a release that come from one kind of Mac."""
+    archive = "" if system == "macos-universal" else setup.archive(app, system)
+    return sorted(name for name in setup.files(app) if name == archive or name.startswith(f"{app['name'].lower()}-{system}."))
 
 
 def systems(app):

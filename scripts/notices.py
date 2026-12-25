@@ -23,7 +23,7 @@ SUPPLEMENTS = [ROOT / "packaging/third-party", Path(__file__).resolve().parent /
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 # Libraries from Git: only from the repositories the app names, and only at a full commit.
 GIT = re.compile(r"git\+https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?\?rev=([0-9a-f]{40})#\2\Z")
-LIBRARIES = set(os.environ["APP_GIT_LIBRARIES"].split())
+LIBRARIES = set(os.environ.get("APP_GIT_LIBRARIES", "").split())
 LICENSE_NAME = re.compile(
     r"^(?:licen[cs]es?|copying|copyright|notice|unlicen[cs]e|ofl|ufl)(?:$|[-_.])",
     re.IGNORECASE,
@@ -261,7 +261,7 @@ def main():
     args = parser.parse_args()
     try:
         args.folder.mkdir(parents=True, exist_ok=True)
-        notices = render(args.target, release_packages(args.target, "", args.offline))
+        notices = render(args.target, release_packages(args.target, os.environ.get("APP_FEATURES", ""), args.offline))
         with (args.folder / "THIRD-PARTY-NOTICES.txt").open("w", encoding="utf-8", newline="\n") as out:
             out.write(notices)
         sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=ROOT, encoding="utf-8")

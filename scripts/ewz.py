@@ -49,8 +49,9 @@ def add_commands(app, version, folder, system):
     if system.startswith("macos") and setup.flat(app):
         for name in ("MacOS", "Resources"):
             (contents / name).mkdir(parents=True)
+        inside = {*setup.programs(app, "macos"), *setup.aliases(app, "macos")}
         for file in files:
-            file.rename(contents / ("MacOS" if file.name in setup.programs(app) else "Resources") / file.name)
+            file.rename(contents / ("MacOS" if file.name in inside else "Resources") / file.name)
         icon = f"{app['name'].lower()}.icns"
         shutil.copy(setup.ROOT / "assets" / icon, contents / "Resources" / icon)
         text = (setup.HERE / "macos/Info.plist").read_text(encoding="utf-8")
@@ -66,6 +67,11 @@ def recipe(app, version, dist, work):
     for system in sorted(app["systems"], key=TARGETS.get):
         target, windows = TARGETS[system], system.startswith("windows")
         unpack(dist / setup.archive(app, system), work / target)
+        # A package cannot have links, so an older name of a program becomes a copy.
+        for link in [path for path in (work / target).rglob("*") if path.is_symlink()]:
+            program = link.resolve()
+            link.unlink()
+            shutil.copy(program, link)
         if windows:
             for program in (work / target).glob("*.exe"):
                 program.chmod(0o755)

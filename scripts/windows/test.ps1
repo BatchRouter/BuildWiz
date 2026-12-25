@@ -27,7 +27,11 @@ function Assert-Programs([string] $Folder) {
     foreach ($program in $programs) {
         # The pipeline makes PowerShell wait for a program that has a window.
         $says = (& (Join-Path $Folder "$program.exe") --version | Out-String).Trim()
-        if ($says -notin "$program $version", "$name $version") { throw "$program in $Folder says '$says'." }
+        if ($says -notin ($programs | ForEach-Object { "$_ $version" })) { throw "$program in $Folder says '$says'." }
+    }
+    foreach ($pair in (-split $env:APP_ALIASES).Where({ $_ })) {
+        $old, $program = $pair -split '=' | ForEach-Object { Get-FileHash -LiteralPath (Join-Path $Folder "$_.exe") }
+        if ($old.Hash -ne $program.Hash) { throw "$pair in ${Folder}: these are different programs." }
     }
 }
 
@@ -61,7 +65,7 @@ try {
     function Invoke-WebRequest {
         param([switch] $UseBasicParsing, [string] $Uri, [string] $OutFile)
         switch ($Uri) {
-            "$testWeb/SHA256SUMS" { Set-Content -LiteralPath $OutFile -Value $testSums }
+            "$testWeb/$env:APP_CHECKSUMS" { Set-Content -LiteralPath $OutFile -Value $testSums }
             "$testWeb/$(Split-Path $testProgram -Leaf)" { Copy-Item -LiteralPath $testProgram -Destination $OutFile }
             default { throw "install.ps1 asked for $Uri." }
         }
