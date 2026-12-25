@@ -325,6 +325,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual({name for system in [*found["systems"], "macos-universal"] for name in app.files_of(found, system)},
                          names - {"TestWiz-Setup.ewz"})
         self.assertEqual([len(tests) for tests in app.jobs(found)[0].values()], [1, 0, 0])
+        self.assertEqual(app.programs({**found, "commands": ["tw"], "window": "testwiz-desktop"}), ["tw", "testwiz-desktop"])
         table = downloads.table(found, "1.2.3", "https://github.com/example/testwiz")
         self.assertFalse([name for name in names if f"/{name})" not in table])
 

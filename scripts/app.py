@@ -118,8 +118,8 @@ def here():
 
 
 def programs(app, kind=""):
-    """Every program of an app on that kind of system. The first has the app's name."""
-    return list(dict.fromkeys([app["name"].lower(), *app.get("commands", []), *app.get(f"{kind}.commands", []), window(app)]))
+    """Every program of an app on that kind of system. The first has the app's name, unless the app builds them itself."""
+    return list(dict.fromkeys([*([] if own(app) else [app["name"].lower()]), *app.get("commands", []), *app.get(f"{kind}.commands", []), window(app)]))
 
 
 def aliases(app, kind):

@@ -15,7 +15,6 @@ cleanup() {
 }
 trap cleanup EXIT
 name=$APP_SLUG-macos-$platform
-installed=/Applications/$APP_NAME.app
 
 # from_image <folder>: puts the app from the disk image there.
 from_image() {
@@ -50,7 +49,6 @@ check_programs() {
     older_names same_program "$1"
     cmp "$APP_ROOT/LICENSE" "$2/LICENSE"
 }
-same_program() { [[ "$1/$2" -ef "$1/$3" ]]; }
 
 if [[ "$platform" == universal ]]; then
     from_image "$stage"
@@ -83,15 +81,4 @@ if [[ " $kinds " == *' .dmg '* ]]; then
     fi
 fi
 if [[ " $kinds " != *' .pkg '* ]]; then exit; fi
-pkgutil --expand-full "$files/$name.pkg" "$stage/package"
-if [[ -d "$app" ]]; then diff -r "$app" "$stage/package/app.pkg/Payload$installed"; fi
-# On a Mac in use, the app can be there already and sudo asks for a password.
-if [[ -e "$installed" ]] || ! sudo -n true; then
-    echo 'Compared what is in the package, but did not install it.'
-    exit
-fi
-sudo installer -pkg "$files/$name.pkg" -target /
-check_app "$installed"
-if [[ -n "$APP_HAS_COMMANDS" ]]; then /usr/libexec/path_helper -s | grep -Fq "$installed/Contents/MacOS"; fi
-sudo rm -rf -- "/Applications/${APP_NAME:?}.app" "/etc/paths.d/${APP_SLUG:?}"
-sudo pkgutil --forget "$APP_ID"
+bash "$here/test-installer.sh" "$files/$name.pkg" "$app"

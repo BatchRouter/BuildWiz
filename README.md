@@ -154,7 +154,8 @@ files = ["example-macos-universal.tar.gz"]
 - `universal` runs on a Mac with the files of both processors in `dist`, and makes the ones for every Mac.
 - The files belong in `dist`, under the names that this setup gives them. `files` names those that only your app has, and `leave-out` takes away formats you do not make. A build fails when a file is missing.
 - `test.linux`, `test.windows` and `test.macos` run in a job of their own, once for each kind. Without them there is no such job. Format and Clippy checks are up to you.
-- The scripts can use the ones here, such as `"$BUILDWIZ/linux/appimage.sh"` and `"$BUILDWIZ/windows/install-compiler.ps1"`. The pinned Rust and the usual Ubuntu packages are installed already.
+- `commands` names every program except the one in `window`.
+- The scripts can use the ones here, such as `"$BUILDWIZ/linux/appimage.sh"`, `"$BUILDWIZ/macos/installer.sh"` and `"$BUILDWIZ/windows/install-compiler.ps1"`. The pinned Rust and the usual Ubuntu packages are installed already.
 
 The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`.
 
