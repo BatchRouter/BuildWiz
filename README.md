@@ -43,7 +43,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.1
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -184,7 +184,7 @@ With `preview = true` a release is marked as a prerelease on GitHub and never be
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.3.1
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -258,7 +258,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.3.0
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.3.1
    permissions:
      contents: write
      packages: read

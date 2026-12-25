@@ -115,7 +115,15 @@ try {
     foreach ($left in (Join-Path $place $window), $shortcut, $registration) {
         if (Test-Path -LiteralPath $left) { throw "The uninstaller left $left." }
     }
-    if ((Get-UserPath) -cne $pathBefore) { throw "The uninstaller did not put the user's PATH back." }
+    if ($env:APP_AFTER_INSTALL) {
+        # What the setup started the app for can add a folder that stays, as when StoreWiz gets ExeWiz.
+        $now = (Get-UserPath) -replace '^\w+ ' -split ';'
+        $lost = $pathBefore -replace '^\w+ ' -split ';' | Where-Object { $_ -and $_ -notin $now }
+        if ($lost) { throw "The user's PATH lost $lost." }
+        if ($place -in $now) { throw "The uninstaller left $place in the user's PATH." }
+    } elseif ((Get-UserPath) -cne $pathBefore) {
+        throw "The uninstaller did not put the user's PATH back."
+    }
     Test-App removed
     Write-Output 'The ZIP, the setup and the uninstaller passed.'
 } finally {
