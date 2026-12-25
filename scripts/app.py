@@ -59,6 +59,8 @@ SETTINGS = {
     "test.linux": (list, False), "test.windows": (list, False), "test.macos": (list, False), "test.also": (list, False),
     "test.install": (list, False), "test.files": (list, False), "test.installer-uses-network": (bool, False),
     "test.desktop-command": (str, False), "test.install-restores": (list, False),
+    "own.linux": (list, False), "own.macos": (list, False), "own.windows": (list, False), "own.universal": (list, False),
+    "own.files": (list, False), "more-jobs": (bool, False),
 }
 
 
@@ -72,7 +74,7 @@ def settings(root=ROOT):
         raise ValueError(f"packaging/app.toml has unknown settings: {', '.join(wrong)}")
     systems = found.setdefault("systems", list(SYSTEMS))
     for key, (kind, needed) in SETTINGS.items():
-        if key not in found and (needed is True or needed and any(str(name).startswith(needed) for name in systems)):
+        if key not in found and (needed is True or needed and not own(found) and any(str(name).startswith(needed) for name in systems)):
             raise ValueError(f"packaging/app.toml needs {key}")
         if key in found and not isinstance(found[key], kind):
             raise ValueError(f"{key} in packaging/app.toml must be a {kind.__name__}")
@@ -86,6 +88,10 @@ def settings(root=ROOT):
         raise ValueError("windows.id must be a GUID in capitals, without braces")
     if unknown := set(systems) - SYSTEMS.keys():
         raise ValueError(f"unknown systems: {', '.join(sorted(unknown))}")
+    if own(found):
+        kinds = {system.split("-")[0] for system in systems} | ({"universal"} if universal(found) else set())
+        if missing := sorted(kinds - {key.removeprefix("own.") for key in found if found[key]}):
+            raise ValueError(f"packaging/app.toml needs own.{missing[0]}")
     older = found.get("aliases", {})
     if wrong := sorted(name for name, program in older.items() if name in programs(found, "linux") or program not in programs(found, "linux")):
         raise ValueError(f"aliases needs an older name and the program it stands for: {', '.join(wrong)}")
@@ -147,8 +153,16 @@ def appimage(app, system):
     return file_name(app, "appimages", system) + ".AppImage"
 
 
+def own(app):
+    """Whether the app builds, packs and tests its files with scripts of its own."""
+    return any(key.startswith("own.") for key in app)
+
+
 def cargo(root=ROOT):
-    return tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+    """What Cargo.toml says about the app, or about all packages of a workspace."""
+    whole = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    mine = {key: value for key, value in whole.get("package", {}).items() if not isinstance(value, dict)}
+    return whole.get("workspace", {}).get("package", {}) | mine
 
 
 def repository(root=ROOT):
@@ -197,7 +211,7 @@ def environment(app, number):
         "MACOSX_DEPLOYMENT_TARGET": "11.0", "RUSTUP_TOOLCHAIN": RUST, "CARGO_TERM_COLOR": "always",
         "PYTHONDONTWRITEBYTECODE": "1",
         # The program then needs no separate Visual C++ runtime.
-        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" else {}),
+        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" and not own(app) else {}),
     }
 
 
@@ -223,15 +237,25 @@ def files(app):
         found |= {f"{slug}-macos-universal.dmg", f"{slug}-macos-universal.pkg"}
     if app.get("mcpb"):
         found.add(f"{slug}-{version()}.mcpb")
+    found |= set(app.get("own.files", []))
     for ending in app.get("leave-out", []):
         if not any(name.endswith(ending) for name in {*found, "install.sh", "install.ps1"}):
             raise ValueError(f"leave-out names {ending}, but no file ends with that")
     return {name for name in found if not left_out(app, name)}
 
 
+def files_of(app, system):
+    """The files that one machine makes. macos-universal is the step for every Mac."""
+    slug, named = app["name"].lower(), set()
+    if system != "macos-universal":
+        named = {archive(app, system), appimage(app, system), appimage(app, system) + ".zsync"}
+    return sorted(name for name in files(app) if name in named or name.startswith((f"{slug}-{system}.", f"{slug}-{system}-")))
+
+
 def left_out(app, name):
-    """An AppImage and its .zsync belong together."""
-    return name.removesuffix(".zsync").endswith(tuple(app.get("leave-out", [])))
+    """An AppImage takes its .zsync along."""
+    endings = tuple(app.get("leave-out", []))
+    return name.endswith(endings) or name.removesuffix(".zsync").endswith(endings)
 
 
 def universal(app):
@@ -261,19 +285,23 @@ def rust(*more):
 
 
 def passed_run(tree):
-    """The run whose tested files came from exactly this source, or nothing.
+    """The run that passed with exactly this source, or nothing.
 
     A release pull request and its tag hold the same source as the change before them, so they take
-    those files. A fork can upload a file with the same name, but not from a branch of ours.
+    those files. A fork can upload a file with the same name, but not from a branch of ours. The whole
+    run has to pass, because an app can check the files in more jobs of its own.
     """
     if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
         return ""  # Started by hand: build it again.
-    answer = subprocess.run(
-        ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts?name=release-{tree}&per_page=100"],
-        check=True, capture_output=True, text=True).stdout
-    for artifact in json.loads(answer)["artifacts"]:
+
+    def ask(what):
+        return json.loads(subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/{what}"],
+                                         check=True, capture_output=True, text=True).stdout)
+
+    for artifact in ask(f"artifacts?name=release-{tree}&per_page=100")["artifacts"]:
         source = artifact["workflow_run"]
-        if not artifact["expired"] and source["head_repository_id"] == source["repository_id"]:
+        if not artifact["expired"] and source["head_repository_id"] == source["repository_id"] \
+                and ask(f"runs/{source['id']}")["conclusion"] == "success":
             return str(source["id"])
     return ""
 
@@ -285,7 +313,7 @@ def jobs(app):
         kind, processor = system.split("-", 1)
         builds[kind].append({"system": kind, "kind": processor, "runner": SYSTEMS[system][0]})
     for kind, (name, runner) in NEWEST.items():
-        if builds[kind] or kind in app.get("test.also", []):
+        if app.get(f"test.{kind}") if own(app) else builds[kind] or kind in app.get("test.also", []):
             tests[kind] = [{"name": name, "runner": runner}]
     return tests, builds
 
@@ -295,10 +323,14 @@ def plan(app):
     preview = json.dumps(app.get("preview", False))
     tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True).stdout.strip()
     tests, builds = jobs(app)
+    passed = passed_run(tree)
+    if app.get("more-jobs") and not passed and os.environ.get("GITHUB_REF_TYPE") == "tag":
+        raise ValueError("No run has passed with this source yet, and more jobs have to check its files before a release. "
+                         "Run the checks of a pull request with it first, then start this again")
     outputs = {
         "test": json.dumps(tests["linux"] + tests["windows"]), "build": json.dumps(builds["linux"] + builds["windows"]),
         "mac-test": json.dumps(tests["macos"]), "mac-build": json.dumps(builds["macos"]),
-        "universal": json.dumps(universal(app)), "tree": tree, "passed": passed_run(tree),
+        "universal": json.dumps(universal(app)), "tree": tree, "passed": passed,
         "preview": preview,
     }
     return "".join(f"{key}={value}\n" for key, value in outputs.items())
@@ -313,17 +345,20 @@ def test(app):
     if kind == "linux":
         apt(*LINUX_BUILD, *app.get("linux.build", []))
     rust("--component", "rustfmt", "--component", "clippy")
+    if own(app):
+        own_commands(app[f"test.{kind}"])
+        return
     run("cargo", "fmt", "--all", "--", "--check")
     run("cargo", "clippy", "--locked", "--all-targets", *features(), "--", "-D", "warnings")
     run("cargo", "test", "--locked", *features())
-    own_checks(app.get(f"test.{kind}", []))
+    own_commands(app.get(f"test.{kind}", []), timeout=600)
 
 
-def own_checks(commands, **values):
-    """The app's own checks. {system}, {archive} and {target} stand for what is checked."""
+def own_commands(commands, timeout=None, **values):
+    """The app's own commands. A word such as {system} stands for what the machine works on."""
     for command in commands:
         words = [values.get(word.strip("{}"), word) if re.fullmatch(r"\{\w+\}", word) else word for word in shlex.split(command)]
-        run(*([sys.executable] if words[0] == "python3" else words[:1]), *words[1:], timeout=600)
+        run(*([sys.executable] if words[0] == "python3" else words[:1]), *words[1:], timeout=timeout)
 
 
 def built(system, kind):
@@ -336,13 +371,20 @@ def build(app, system, kind):
     if system == "linux":
         apt(*LINUX_BUILD, *LINUX_PACK, *app.get("linux.build", []))
     rust("--target", target)
+    if own(app):
+        Path("dist").mkdir(exist_ok=True)
+        own_commands(app[f"own.{system}"], system=f"{system}-{kind}", kind=kind, target=target, version=os.environ["APP_VERSION"])
+        return
     run("cargo", "build", "--locked", "--release", "--target", target, *features())
     run(sys.executable, "-B", HERE / "notices.py", target, "target/documents")
 
 
 def pack(app, system, kind):
     number = os.environ["APP_VERSION"]
-    if system == "windows":
+    if own(app):
+        if kind == "universal":
+            own_commands(app["own.universal"], version=number)
+    elif system == "windows":
         powershell("windows/package.ps1", "-Architecture", kind, "-Programs", built(system, kind),
                    "-Documents", "target/documents", "-Output", "dist")
     elif kind == "universal":
@@ -352,17 +394,20 @@ def pack(app, system, kind):
 
 
 def check(app, system, kind):
-    if system == "windows":
+    if own(app):
+        if missing := [name for name in files_of(app, f"{system}-{kind}") if not Path("dist", name).is_file()]:
+            raise ValueError(f"The app's own commands did not make {', '.join(missing)}")
+    elif system == "windows":
         powershell("windows/test.ps1", "-Architecture", kind, "-Files", "dist")
     else:
         bash(f"{system}/test.sh", os.environ["APP_VERSION"], kind, "dist")
     name = f"{system}-{kind}"
-    own_checks(app.get("test.files", []), system=name)
+    own_commands(app.get("test.files", []), timeout=600, system=name)
     if kind != "universal":
         if app.get("test.desktop-command"):
             run(sys.executable, "-B", HERE / "check_commands.py", name)
-        own_checks(app.get("test.install", []), target=SYSTEMS[name][1],
-                   archive=str(Path("dist", archive(app, name))))
+        own_commands(app.get("test.install", []), timeout=600, target=SYSTEMS[name][1],
+                     archive=str(Path("dist", archive(app, name))))
 
 
 def main():

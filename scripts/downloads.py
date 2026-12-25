@@ -17,20 +17,24 @@ def table(app, version, repository, latest=False):
     def links(*files):
         return ", ".join(f"[{text}]({repository}/releases/{place}/{name})" for text, name in files if name in names)
 
+    def more(start):
+        """The files that only this app makes, for one kind of system."""
+        return [(name.removeprefix(start).lstrip("-."), name) for name in sorted(app.get("own.files", [])) if name.startswith(start)]
+
     ewz = f"{app['name']}-Setup.ewz"
     rows = [("Every system, with [ExeWiz](https://github.com/BatchRouter/ExeWiz)", links((ewz, ewz)), "")]
     for system in "windows-x64", "windows-arm64":
         if system in app["systems"]:
-            rows.append((NAMES[system], links(("Setup", f"{slug}-{system}-setup.exe")), links(("ZIP", setup.archive(app, system)))))
+            rows.append((NAMES[system], links(("Setup", f"{slug}-{system}-setup.exe")), links(("ZIP", setup.archive(app, system)), *more(f"{slug}-{system}"))))
     macs = [(text, setup.archive(app, system)) for text, system in MACS.items() if system in app["systems"]]
     if macs:
         every, kinds = f"{slug}-macos-universal", (("Disk image", ".dmg"), ("Package", ".pkg"))
         single = [(f"{text} for {processor}", f"{slug}-{system}{ending}") for text, ending in kinds for processor, system in MACS.items()]
-        rows.append(("macOS 11 or later", links(*((text, every + ending) for text, ending in kinds), *single), links(*macs)))
+        rows.append(("macOS 11 or later", links(*((text, every + ending) for text, ending in kinds), *single), links(*macs, *more(f"{slug}-macos"))))
     for system in "linux-x64", "linux-arm64":
         if system in app["systems"]:
             rows.append((NAMES[system], links(("DEB", f"{slug}-{system}.deb"), ("RPM", f"{slug}-{system}.rpm")),
-                         links(("AppImage", setup.appimage(app, system)), ("tar.gz", setup.archive(app, system)))))
+                         links(("AppImage", setup.appimage(app, system)), ("tar.gz", setup.archive(app, system)), *more(f"{slug}-{system}"))))
     bundle = f"{slug}-{version}.mcpb"
     rows.append(("AI clients that open MCP bundles", links((bundle, bundle)), ""))
     lines = ["| System | Installer | Without installing |", "| --- | --- | --- |"]
