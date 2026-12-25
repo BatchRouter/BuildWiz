@@ -1,0 +1,312 @@
+name: Rust desktop app
+
+# Tests, builds, packs, checks and releases one app. The app calls it with a full commit SHA;
+# README.md tells how. The scripts come from the same commit as this file.
+#
+# The same source is built once. A release pull request and its tag take the files that passed for
+# the change before them, when every file in the repository is still the same.
+on:
+  workflow_call:
+    inputs:
+      mac-files:
+        description: >-
+          The public repository where your own Macs leave their files (scripts/own_macs.py).
+          Without it, GitHub's Macs build everything.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buildwiz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      test: ${{ steps.plan.outputs.test }}
+      build: ${{ steps.plan.outputs.build }}
+      mac-test: ${{ steps.plan.outputs.mac-test }}
+      mac-build: ${{ steps.plan.outputs.mac-build }}
+      universal: ${{ steps.plan.outputs.universal }}
+      tree: ${{ steps.plan.outputs.tree }}
+      passed: ${{ steps.plan.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - id: plan
+        run: python3 -B "$BUILDWIZ/app.py" plan | tee -a "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # A pull request from a fork never gets files from your Macs, because they never build one.
+  own-macs:
+    name: Files from your own Macs
+    needs: plan
+    if: >-
+      inputs.mac-files != '' && needs.plan.outputs.passed == '' && needs.plan.outputs.mac-build != '[]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      test: ${{ steps.fetch.outputs.test }}
+      build: ${{ steps.fetch.outputs.build }}
+      universal: ${{ steps.fetch.outputs.universal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      # When this fails, the outputs stay empty and GitHub's Macs build everything.
+      - name: Wait for the files of this source
+        id: fetch
+        continue-on-error: true
+        shell: bash
+        run: python3 -B "$BUILDWIZ/own_macs.py" fetch "$MAC_FILES" | tee fetched
+          && cat fetched >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_FILES: ${{ inputs.mac-files }}
+      - if: steps.fetch.outcome == 'success' && steps.fetch.outputs.ready != '[]'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-macos-own
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.passed == '' && needs.plan.outputs.test != '[]'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.test) }}
+    steps: &test
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Check the format and the code, and run the tests
+        shell: bash
+        run: python -B "$BUILDWIZ/app.py" test
+
+  mac-test:
+    name: ${{ matrix.name }}
+    needs: [plan, own-macs]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.passed == '' &&
+      (needs.own-macs.outputs.test || needs.plan.outputs.mac-test) != '[]'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.own-macs.outputs.test || needs.plan.outputs.mac-test) }}
+    steps: *test
+
+  build:
+    name: Files for ${{ matrix.system }} ${{ matrix.kind }}
+    needs: plan
+    if: needs.plan.outputs.passed == '' && needs.plan.outputs.build != '[]'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.build) }}
+    env: &build-env
+      SYSTEM: ${{ matrix.system }}
+      KIND: ${{ matrix.kind }}
+    defaults: &bash
+      run:
+        shell: bash
+    steps: &build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Build
+        run: python -B "$BUILDWIZ/app.py" build "$SYSTEM" "$KIND"
+      - name: Make the files
+        run: python -B "$BUILDWIZ/app.py" pack "$SYSTEM" "$KIND"
+      - name: Install, open and remove them
+        run: python -B "$BUILDWIZ/app.py" check "$SYSTEM" "$KIND"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-${{ matrix.system }}-${{ matrix.kind }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  mac-build:
+    name: Files for ${{ matrix.system }} ${{ matrix.kind }}
+    needs: [plan, own-macs]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.passed == '' &&
+      (needs.own-macs.outputs.build || needs.plan.outputs.mac-build) != '[]'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.own-macs.outputs.build || needs.plan.outputs.mac-build) }}
+    env: *build-env
+    defaults: *bash
+    steps: *build
+
+  universal:
+    name: One disk image for every Mac
+    needs: [plan, own-macs, mac-build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.passed == '' &&
+      (needs.own-macs.outputs.universal || needs.plan.outputs.universal) == 'true' &&
+      (needs.mac-build.result == 'success' || needs.own-macs.outputs.build == '[]')
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-macos-*
+          path: dist
+          merge-multiple: true
+      - name: Make and check the disk image
+        run: |
+          python -B "$BUILDWIZ/app.py" pack macos universal
+          python -B "$BUILDWIZ/app.py" check macos universal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-universal
+          path: dist/*-macos-universal.dmg
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs only when everything before it passed, so a release-<tree> artifact is always complete and tested.
+  # A job is skipped when the app does not need it, and when your own Macs did its work.
+  verify:
+    name: Verify the release files
+    needs: [plan, own-macs, test, mac-test, build, mac-build, universal]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.passed == '' &&
+      (needs.test.result == 'success' || needs.plan.outputs.test == '[]') &&
+      (needs.build.result == 'success' || needs.plan.outputs.build == '[]') &&
+      (needs.mac-test.result == 'success' || (needs.own-macs.outputs.test || needs.plan.outputs.mac-test) == '[]') &&
+      (needs.mac-build.result == 'success' || (needs.own-macs.outputs.build || needs.plan.outputs.mac-build) == '[]') &&
+      (needs.universal.result == 'success' || (needs.own-macs.outputs.universal || needs.plan.outputs.universal) == 'false')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-*
+          path: dist
+          merge-multiple: true
+      - name: Make the .ewz and check that every file is there
+        run: python3 -B "$BUILDWIZ/app.py" finish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ needs.plan.outputs.tree }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # The one job the branch rules have to ask for.
+  checks:
+    name: Checks
+    needs: [plan, verify]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Everything passed, now or before with the same source
+        env:
+          PASSED: ${{ needs.plan.outputs.passed }}
+          PLAN: ${{ needs.plan.result }}
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          if [[ -n "$PASSED" ]]; then echo "Passed before: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PASSED"; fi
+          [[ "$PLAN" == success && ( -n "$PASSED" || "$VERIFY" == success ) ]]
+      # The tag publishes these files, so find out now when they are gone or damaged.
+      - if: needs.plan.outputs.passed != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.plan.outputs.tree }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.passed }}
+          github-token: ${{ github.token }}
+      - if: needs.plan.outputs.passed != ''
+        run: cd dist && sha256sum --check --strict SHA256SUMS
+
+  publish:
+    name: Publish the release
+    needs: [plan, checks]
+    if: >-
+      !cancelled() && needs.checks.result == 'success' &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag must be on main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.plan.outputs.tree }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.passed || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Publish the checked files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ github.event.repository.name }}
+        run: |
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          # A draft gets all files first, because a published release cannot change.
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$PRODUCT $GITHUB_REF_NAME" \
+            --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" dist/*
+          gh release view "$GITHUB_REF_NAME" --json assets \
+            --jq '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' | LC_ALL=C sort > uploaded
+          (cd dist && sha256sum -- *) | LC_ALL=C sort | diff - uploaded
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

@@ -1,0 +1,137 @@
+name: Installers of a private app
+
+# Builds and checks the installers of an app in a private repository, on your own machines, and
+# publishes a preview when it is started by hand with `publish`. README.md tells how to
+# call it. The scripts come from the same commit as this file.
+#
+# The files go straight to a draft release. A private repository has too little storage for them
+# between two jobs, so the build for a preview is a new one.
+on:
+  workflow_call:
+    inputs:
+      linux:
+        description: The label of your Linux machines. They build for Windows too.
+        type: string
+        required: true
+      mac:
+        description: The label of your Mac. Without it the macOS files are left out.
+        type: string
+        default: ''
+      files:
+        description: The folder the app's own build writes its installers to
+        type: string
+        required: true
+      publish:
+        description: Publish a preview of the version in package.json, from dev
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FILES: ${{ inputs.files }}
+  PUBLISH: ${{ inputs.publish }}
+
+jobs:
+  plan:
+    name: Plan
+    # Anyone can open a pull request on a public repository, so none may reach your machines.
+    if: github.event.repository.private
+    runs-on: ${{ inputs.linux }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - id: plan
+        shell: bash
+        run: python -B "$BUILDWIZ/installers.py" plan | tee -a "$GITHUB_OUTPUT"
+        env:
+          LINUX: ${{ inputs.linux }}
+          MAC: ${{ inputs.mac }}
+      - if: inputs.publish
+        run: python -B "$BUILDWIZ/installers.py" draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    name: ${{ matrix.name }} installer
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      # The app's own action. It installs what the commands in packaging/app.toml need.
+      - uses: ./.github/actions/installers
+      - if: matrix.system == 'windows'
+        run: bash "$BUILDWIZ/linux/wine.sh"
+      - name: Build and check
+        run: python -B "$BUILDWIZ/installers.py" build "$SYSTEM"
+        env:
+          WINEDEBUG: '-all'
+      - if: inputs.publish
+        name: Put them on the draft
+        run: python -B "$BUILDWIZ/installers.py" attach "$SYSTEM"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The one job the branch rules have to ask for.
+  checks:
+    name: Checks
+    needs: [plan, build]
+    if: always() && github.event.repository.private
+    runs-on: ${{ inputs.linux }}
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.build.result }}
+
+  publish:
+    name: Publish the preview
+    needs: [plan, checks]
+    if: inputs.publish
+    runs-on: ${{ inputs.linux }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - run: python -B "$BUILDWIZ/installers.py" publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDS: ${{ needs.plan.outputs.builds }}
