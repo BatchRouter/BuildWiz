@@ -70,15 +70,17 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `commands`, `window`, `archives` | For [an app with commands](#an-app-with-commands). |
 | `appimages`, `ewz-id`, `checksums`, `[aliases]`, `linux.replaces`, `macos.app-in-archive`, `macos.each-processor`, `windows.archives`, `windows.registry-key`, `windows.shortcut-id` | For an app that was [published before](#an-app-that-was-published-before). |
 | `leave-out` | Formats this app does not publish, by the end of their names: `[".pkg", ".rpm"]`. |
+| `more-jobs` | `true` for an app that checks the files in [more jobs of its own](#more-jobs-of-your-own) before a release. |
+| `[own]` | For [an app with packaging of its own](#an-app-with-packaging-of-its-own). |
 | `mcpb` | For [an MCP server](#an-mcp-server). |
 | `preview` | `true` publishes each release as a [preview](#previews). |
-| `linux.categories` | Where the app menu shows it. |
+| `linux.categories` | Where the app menu shows it. An app for Linux needs it. |
 | `linux.comment` | The text in the app menu, when it is not the summary. |
 | `linux.section` | The section in the DEB. `utils` when left out. |
 | `linux.needs` | Packages it needs besides the window libraries. The name must be the same in DEB and RPM. |
 | `linux.build` | Ubuntu packages the build needs besides the usual ones. |
 | `linux.commands`, `linux.features` | Programs that only Linux gets, and the Cargo features to build with there. |
-| `windows.id` | A new GUID in capitals. Never change it afterwards: an update finds the installed copy by it. |
+| `windows.id` | A new GUID in capitals. An app for Windows needs it. Never change it afterwards: an update finds the installed copy by it. |
 | `windows.after-install`, `windows.after-install-text` | What the setup starts the app with once, and the text it shows meanwhile. |
 | `test.linux`, `test.windows`, `test.macos` | More commands to run after `cargo test`, which runs once for each kind of system. |
 | `test.also` | Kinds of systems, such as `linux`, where only the tests run because the app has no files for them. |
@@ -133,7 +135,29 @@ A job with `needs: app` runs after everything here passed. Two outputs tell it w
           github-token: ${{ github.token }}
 ```
 
-`needs.app.outputs.run` is another run than this one when the same source passed before. On a version tag the release is published by then.
+`needs.app.outputs.run` is another run than this one when the same source passed before. On a version tag the release is published by then. When your job has to pass first, set `more-jobs = true`: a tag then publishes only files from a run that passed completely, with your job in it, and stops when there is none.
+
+### An app with packaging of its own
+
+An app whose packages hold more than these scripts know can build, pack and test them itself. The rest stays the same: which machines run, that each source is built once, the `.ewz`, the checksums, the check for missing files and links, and the release.
+
+```toml
+[own]
+linux = ["bash packaging/build.sh {system} {target} {version}"]
+macos = ["bash packaging/build.sh {system} {target} {version}"]
+windows = ["pwsh -NoProfile -File packaging/build.ps1 {system} {target} {version}"]
+universal = ["bash packaging/universal.sh {version}"]
+files = ["example-macos-universal.tar.gz"]
+```
+
+- `linux`, `macos` and `windows` run on each machine of that kind. They do everything: test the code, build, pack, and check the packages. `{system}` stands for `linux-x64`, for example, `{kind}` for `x64`, and `{target}` for the Rust target.
+- `universal` runs on a Mac with the files of both processors in `dist`, and makes the ones for every Mac.
+- The files belong in `dist`, under the names that this setup gives them. `files` names those that only your app has, and `leave-out` takes away formats you do not make. A build fails when a file is missing.
+- `test.linux`, `test.windows` and `test.macos` run in a job of their own, once for each kind. Without them there is no such job. Format and Clippy checks are up to you.
+- `commands` names every program except the one in `window`.
+- The scripts can use the ones here, such as `"$BUILDWIZ/linux/appimage.sh"`, `"$BUILDWIZ/macos/installer.sh"` and `"$BUILDWIZ/windows/install-compiler.ps1"`. The pinned Rust and the usual Ubuntu packages are installed already.
+
+The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`.
 
 ### An app that was published before
 

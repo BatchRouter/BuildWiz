@@ -74,9 +74,9 @@ class OwnMacsTest(unittest.TestCase):
 
     def test_each_mac_hands_over_all_its_files(self):
         app = APP | {"archives": "TW_{target}", "macos.each-processor": [".dmg"], "leave-out": [".pkg"]}
-        self.assertEqual(own_macs.names(app, "macos-intel"), ["TW_x86_64-apple-darwin.tar.gz", "testwiz-macos-intel.dmg"])
-        self.assertEqual(own_macs.names(app, "macos-universal"), [IMAGE])
-        self.assertEqual(own_macs.names(APP, "macos-universal"), [IMAGE, PACKAGE])
+        self.assertEqual(setup.files_of(app, "macos-intel"), ["TW_x86_64-apple-darwin.tar.gz", "testwiz-macos-intel.dmg"])
+        self.assertEqual(setup.files_of(app, "macos-universal"), [IMAGE])
+        self.assertEqual(setup.files_of(APP, "macos-universal"), [IMAGE, PACKAGE])
 
     def test_a_changed_file_is_refused(self):
         with self.assertRaisesRegex(ValueError, "damaged"):
