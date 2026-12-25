@@ -84,39 +84,10 @@ if [[ "$platform" != universal && -z "$APP_HAS_FLAT_ARCHIVES" ]]; then
     tar -C "$stage/image" -czf "$output/$(archive "$platform")" "$APP_NAME.app"
 fi
 case "$platform" in
-    universal) kinds='.dmg .pkg' processors=arm64,x86_64 ;;
-    apple-silicon) kinds=$APP_EACH_PROCESSOR processors=arm64 ;;
-    intel) kinds=$APP_EACH_PROCESSOR processors=x86_64 ;;
+    universal) kinds='.dmg .pkg' ;;
+    *) kinds=$APP_EACH_PROCESSOR ;;
 esac
 
-# The package installs for every user of the Mac, and puts the commands on their PATH.
-make_package() {
-    local root=$stage/root
-    mkdir -p "$root/Applications"
-    ditto "$app" "$root/Applications/$APP_NAME.app"
-    if [[ -n "$APP_HAS_COMMANDS" ]]; then
-        mkdir -p "$root/private/etc/paths.d"
-        echo "/Applications/$APP_NAME.app/Contents/MacOS" > "$root/private/etc/paths.d/$APP_SLUG"
-    fi
-    pkgbuild --analyze --root "$root" "$stage/parts.plist"
-    # Otherwise the installer looks for another copy of the app on the Mac and replaces that one.
-    /usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/parts.plist"
-    pkgbuild --root "$root" --component-plist "$stage/parts.plist" --identifier "$APP_ID" --version "$version" \
-        --install-location / "$stage/app.pkg"
-    cat > "$stage/Distribution" <<DISTRIBUTION
-<?xml version="1.0" encoding="utf-8"?>
-<installer-gui-script minSpecVersion="2">
-    <title>$APP_NAME</title>
-    <options customize="never" hostArchitectures="$processors"/>
-    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
-    <volume-check><allowed-os-versions><os-version min="$MACOSX_DEPLOYMENT_TARGET"/></allowed-os-versions></volume-check>
-    <choices-outline><line choice="app"/></choices-outline>
-    <choice id="app" visible="false"><pkg-ref id="$APP_ID"/></choice>
-    <pkg-ref id="$APP_ID">app.pkg</pkg-ref>
-</installer-gui-script>
-DISTRIBUTION
-    productbuild --distribution "$stage/Distribution" --package-path "$stage" "$output/$APP_SLUG-macos-$platform.pkg"
-}
 # The disk system of a hosted Mac is sometimes busy.
 make_image() {
     local try
@@ -130,5 +101,5 @@ make_image() {
     done
     return 1
 }
-case " $kinds " in *' .pkg '*) make_package ;; esac
+case " $kinds " in *' .pkg '*) bash "$here/installer.sh" "$app" "$output/$APP_SLUG-macos-$platform.pkg" ;; esac
 case " $kinds " in *' .dmg '*) make_image ;; esac
