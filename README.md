@@ -1,6 +1,6 @@
 # BuildWiz
 
-BuildWiz tests a Rust desktop app and builds every file people download, for Windows, Linux and macOS. It installs, opens and removes each package before a release goes out. The build runs on GitHub, and your app needs two small files for it.
+BuildWiz tests a Rust desktop app and builds every file people download, for Windows, Linux and macOS. It installs, opens and removes each package before a release goes out. The build runs on GitHub, and your app needs two small files for it. It also [publishes an app's website](#websites).
 
 | System | Files |
 | --- | --- |
@@ -188,6 +188,39 @@ People, install scripts and other tools know the names of files that are out alr
 ### Previews
 
 With `preview = true` a release is marked as a prerelease on GitHub and never becomes the newest one. Links to `releases/latest` keep pointing at the last real release, and so do the updates of the AppImage. Take the line out for the first real release.
+
+## Websites
+
+[pages.yml](.github/workflows/pages.yml) builds, checks and publishes an app's website. The app keeps its own pages and this `.github/workflows/pages.yml`:
+
+```yaml
+name: Website
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  website:
+    uses: BatchRouter/BuildWiz/.github/workflows/pages.yml@<full commit SHA> # v1.8.0
+    permissions:
+      contents: read
+      pages: write # Only main publishes.
+      id-token: write
+    with:
+      files: scripts/install.ps1 scripts/install.sh
+```
+
+The shared styles, header, footer, font, mark and analytics control come from [DesignWiz](https://github.com/BatchRouter/DesignWiz/tree/main/website), at the commit that `pages.yml` names. Its guide tells how a page names where they go, and how to [see a website from a checkout](https://github.com/BatchRouter/DesignWiz/tree/main/website#see-a-page-from-a-checkout). The website's folder and header button are in DesignWiz's `website/projects.json`, so a new app is added there first.
+
+| Input | Meaning |
+| --- | --- |
+| `files` | Files of the app to serve from the website's main folder, such as install scripts. Shell and PowerShell scripts are checked first. Left out when there are none. |
+| `check` | A `.py`, `.sh` or `.js` script of the app for what only its website needs. It runs in the checkout and gets the built website in `SITE`, which it may change. When `PUBLISH` is `true`, `GH_TOKEN` can read the repository. To keep the website from being published for now, it writes to the file `HOLD`. |
+
+Every run checks the whole website: each local link, image and `#anchor` leads somewhere, no id is used twice, the front page names its public address, `sitemap.xml` lists it, a `robots.txt` names the sitemap, `assets/social-card.png` is 1200 by 630 pixels when there is one, the shared files are there and every script can be read. A pull request never publishes. To publish only by hand, leave out `push`.
 
 ## Raise the version
 

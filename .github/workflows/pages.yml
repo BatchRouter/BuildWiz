@@ -1,0 +1,91 @@
+name: Website
+
+# Builds, checks and publishes one app's website. The app calls it with a full commit SHA; README.md
+# tells how. The scripts come from the same commit as this file, and the shared styles, header,
+# footer, font and analytics control from the DesignWiz commit below. Only main publishes.
+on:
+  workflow_call:
+    inputs:
+      files:
+        description: >-
+          Files of the app that the website serves from its main folder, such as install.sh,
+          separated by spaces or lines. Shell and PowerShell scripts are checked first.
+        type: string
+        default: ''
+      check:
+        description: >-
+          A .py, .sh or .js script of the app for what only its website needs. It gets the built
+          website in SITE and keeps it from being published for now by writing to the file HOLD.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Website checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      publish: ${{ steps.build.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BatchRouter/DesignWiz
+          ref: 3e929770926736f76695949761a7ecacb7468518
+          path: .designwiz
+          persist-credentials: false
+      - name: Add the shared files and check the website
+        id: build
+        shell: bash
+        env:
+          PRODUCT: ${{ github.event.repository.name }}
+          FILES: ${{ inputs.files }}
+          CHECK: ${{ inputs.check }}
+          PUBLISH: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+          # For a check that asks whether a release is public, and only when the run publishes.
+          GH_TOKEN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.token || '' }}
+        run: |
+          # Outside the checkout, so a check that walks the app's files does not find it.
+          mv .designwiz "$RUNNER_TEMP/designwiz"
+          python3 -B "$BUILDWIZ/website.py" "$RUNNER_TEMP/designwiz" "$RUNNER_TEMP/wiz-pages"
+      - name: Configure GitHub Pages
+        if: steps.build.outputs.publish == 'true'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Upload website
+        if: steps.build.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/wiz-pages/
+          include-hidden-files: true
+
+  deploy:
+    name: Publish website
+    needs: build
+    # Checked here as well: the build job runs the app's own scripts, and they can write its outputs.
+    if: >-
+      needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
