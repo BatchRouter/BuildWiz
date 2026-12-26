@@ -5,22 +5,51 @@
 param([Parameter(Mandatory)] [string] $Program)
 $ErrorActionPreference = 'Stop'
 
-Add-Type -Namespace BuildWiz -Name Window -MemberDefinition @'
-[DllImport("user32.dll", CharSet = CharSet.Unicode)]
-public static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
+# Process.MainWindowHandle can be a helper window without a title, which winit opens before the real one.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class TitledWindows {
+    delegate bool Visit(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int size);
+
+    // The class of every visible window with a title that the process has.
+    public static string[] Classes(int process) {
+        var found = new List<string>();
+        EnumWindows((window, data) => {
+            int owner;
+            var text = new StringBuilder(256);
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == process && IsWindowVisible(window) && GetWindowText(window, text, text.Capacity) > 0) {
+                GetClassName(window, text, text.Capacity);
+                found.Add(text.ToString());
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+}
 '@
 
 $app = Start-Process -FilePath $Program -PassThru
 try {
-    for ($try = 0; $try -lt 60 -and -not $app.HasExited -and $app.MainWindowHandle -eq 0; $try++) {
+    $classes = @()
+    for ($try = 0; $try -lt 60 -and -not $app.HasExited -and -not $classes; $try++) {
         Start-Sleep -Milliseconds 500
-        $app.Refresh()
+        $classes = [TitledWindows]::Classes($app.Id)
     }
-    if ($app.HasExited) { throw "$Program ended with status $($app.ExitCode) and showed no window." }
-    $class = [Text.StringBuilder]::new(256)
-    [void][BuildWiz.Window]::GetClassName($app.MainWindowHandle, $class, $class.Capacity)
-    if ("$class" -eq '#32770') { throw "$Program showed a message box and no window." }
-    if ("$class" -eq '') { throw "$Program showed no window." }
+    # The first pictures can still fail.
+    if ($classes) { Start-Sleep -Seconds 2 }
+    if ($app.HasExited) { throw "$Program ended with status $($app.ExitCode) and shows no window." }
+    if (-not $classes) { throw "$Program showed no window." }
+    if ('#32770' -in $classes) { throw "$Program showed a message box and no window." }
     Write-Output "$Program opened its window."
 } finally {
     if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
