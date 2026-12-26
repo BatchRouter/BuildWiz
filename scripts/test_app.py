@@ -418,6 +418,14 @@ class AppTest(unittest.TestCase):
             app.check(found, "macos", "intel")
         self.assertEqual(ran, [("macos.py", "macos-intel", "x86_64-apple-darwin", "1.2.3"), ("universal.py", "{system}", "{target}", "1.2.3")])
 
+    def test_windows_programs_bring_their_runtime(self):
+        with zipfile.ZipFile(self.root / "a.zip", "w") as archive:
+            archive.writestr("app/good.exe", b"MZ KERNEL32.dll")
+            archive.writestr("app/README.md", b"Needs no vcruntime140.dll")
+            archive.writestr("app/bad.dll", b"MZ VCRUNTIME140_1.dll")
+        (self.root / "b-setup.exe").write_bytes(b"MZ MSVCP140.dll")
+        self.assertEqual(app.need_runtime(self.root), ["a.zip/app/bad.dll", "b-setup.exe"])
+
     def test_a_tag_waits_for_the_jobs_of_the_app_itself(self):
         self.write("more-jobs = true\n" + SETTINGS)
         found = app.settings(self.root)
