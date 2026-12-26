@@ -45,8 +45,8 @@ try {
         Start-Sleep -Milliseconds 500
         $classes = [TitledWindows]::Classes($app.Id)
     }
-    # The first pictures can still fail.
-    if ($classes) { Start-Sleep -Seconds 2 }
+    # The first pictures can still fail. The window is then gone, and a message box can be in its place.
+    if ($classes) { Start-Sleep -Seconds 2; $classes = [TitledWindows]::Classes($app.Id) }
     if ($app.HasExited) { throw "$Program ended with status $($app.ExitCode) and shows no window." }
     if (-not $classes) { throw "$Program showed no window." }
     if ('#32770' -in $classes) { throw "$Program showed a message box and no window." }
