@@ -132,13 +132,14 @@ def install(app, system, work, inside):
         if moment == "an update":
             break
         for program in commands:
-            (place / program).write_bytes(b"old version")
+            (place / program).write_bytes(f"#!/bin/sh\necho '{program} 0.0.0'\n".encode())
     if kind != "windows" and Path("packaging/check-install.sh").is_file():
         subprocess.run(["bash", "packaging/check-install.sh", place / first, work], check=True, timeout=120)
     if kind == "linux":
         subprocess.run(["bash", setup.HERE / "linux/window.sh", f"^{app['name']}$", place / first, *more], check=True, timeout=120)
 
-    old = dict.fromkeys(commands, b"old version")
+    # Stands for the earlier version. An install script replaces only programs that say they are this app's.
+    old = {program: f"#!/bin/sh\necho '{program} 0.0.0'\n".encode() for program in commands}
     for program, body in old.items():
         (place / program).write_bytes(body)
     for program in commands if kind in app.get("test.install-restores", []) else []:

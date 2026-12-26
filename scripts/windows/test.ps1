@@ -77,7 +77,7 @@ try {
             $installed = Start-Process -FilePath $testProgram -ArgumentList $quiet -Wait -PassThru
             if ($installed.ExitCode -ne 0) { throw "The setup ended with status $($installed.ExitCode)." }
         } else {
-            & (Join-Path $root 'install.ps1')
+            & $env:APP_INSTALL_PS1
         }
         foreach ($document in Get-ChildItem -LiteralPath $stage -File) {
             $copy = Join-Path $place $document.Name
@@ -96,7 +96,7 @@ try {
     if (-not $env:APP_HAS_INSTALL_TEST) {
         $testSums = ('0' * 64) + "  $setup"
         $refused = $false
-        try { & (Join-Path $root 'install.ps1') } catch { $refused = $_.Exception.Message -like '*damaged*' }
+        try { & $env:APP_INSTALL_PS1 } catch { $refused = $_.Exception.Message -like '*damaged*' }
         if (-not $refused) { throw 'install.ps1 accepted a damaged download.' }
     }
 

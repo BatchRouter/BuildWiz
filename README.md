@@ -14,6 +14,8 @@ An app gets all of them, and can [leave some out](#settings).
 
 The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. The archives can have [names of their own](#an-app-with-commands). [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
 
+BuildWiz also [makes the two install scripts](#install-scripts) from the app's settings.
+
 The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
 
 ## When it builds
@@ -50,7 +52,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
          actions: read
          contents: write # Only the job that publishes a tag uses it.
    ```
-3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. The install scripts can also be in `scripts/`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
+3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `LICENSE` and `NOTICE` in the main folder. BuildWiz makes `install.sh` and `install.ps1`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
 4. Link every file in `README.md` and in `docs/releases/<version>.md`. `python3 ../BuildWiz/scripts/app.py downloads` in the app's checkout prints a table with all of them, and `downloads latest` prints it with links to the newest release. The build names each link that is missing.
 5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
 
@@ -93,10 +95,36 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `test.install` | More commands to run on all six systems, after the packages are checked. They replace the check of `install.sh` and `install.ps1` here. `{archive}` and `{target}` stand for the archive and its Rust target. |
 | `test.desktop-command`, `test.install-restores` | For [an app with commands](#an-app-with-commands). |
 | `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
+| `install.*` | For [the install scripts](#install-scripts). |
 
 An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. Files in `packaging/linux/share` go to `/usr/share`, and to `share` in the Linux archive together with the menu entry and the icon. A menu entry there replaces the one that is made from the settings. `packaging/windows/setup.iss` adds sections to the setup.
 
 On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window, and on Windows `pwsh "$BUILDWIZ/windows/window.ps1" <program>` does. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+
+### Install scripts
+
+BuildWiz makes `install.sh` and `install.ps1` from [one template each](scripts/install) and the app's `packaging/app.toml`, and adds them to each release. An app keeps none of its own. Without more settings:
+
+- An app with `test.desktop-command` gets scripts that take a version tag, as in `sh install.sh v1.2.0`. They put the commands in `~/.local/bin` or `%LOCALAPPDATA%\<Name>`. On Windows they also make a Start menu entry.
+- Every other app gets scripts that take the newest release, or `--version` (`-Version` on Windows). On Windows they run the setup program, and `-Interactive` shows its windows.
+
+The scripts download over HTTPS, check the SHA-256 checksum before they unpack or run anything, and never replace another program with the same name. These settings are for what differs:
+
+| Setting | Meaning |
+| --- | --- |
+| `install.portable` | `true` unpacks the archives: the commands into `~/.local/bin`, and on Windows the `.zip` into `%LOCALAPPDATA%\Programs\<Name>`, which goes on the `PATH`. |
+| `install.path` | `true` adds the folder to the user's `PATH` on Windows. |
+| `install.menu-entry` | `true` makes a Linux app menu entry, for scripts that take a version tag. |
+| `install.macos` | `"dmg"` installs from the `.dmg`. `"universal"` takes `<name>-macos-universal.tar.gz`, for a portable app. |
+| `install.optional` | Commands that older releases do not have. |
+| `install.oldest` | The oldest version the scripts can install, as in `"0.3.0"`. |
+| `install.shortcut-minimized`, `install.shortcut-in-home` | The Start menu entry opens the terminal window minimized, or starts in the home folder. |
+| `install.website` | `true` when the [website](#websites) serves the install scripts. |
+| `install.after`, `install.after-failed` | An option the app is started with after the install, as in `"--get-helper"`, and what to say when that fails. |
+
+An app whose install does more than this keeps its own `install.sh` or `install.ps1` in the main folder or in `scripts/`, and that one is used. There is no `install.sh` template for an app with `[aliases]`.
+
+`python3 ../BuildWiz/scripts/app.py scripts <folder>` in the app's checkout writes both scripts into a folder, for a website or to read them. A build puts them in `target/install-scripts`, and `APP_INSTALL_SH` and `APP_INSTALL_PS1` name them for the app's own checks.
 
 ### An app with commands
 
@@ -115,7 +143,7 @@ install = ["cargo test --locked --release --target {target}"]
 - `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml`, and prints its own name or `<name>` with the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup and the macOS `.pkg` put their folder on the `PATH`, and the AppImage runs them by name.
 - `window` names the program that the app menu starts, when that is not `<name>`. A program of its own can use `windows_subsystem = "windows"`, so Windows opens no terminal behind the window.
 - `archives` names the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`, and `{system}` the name here, such as `macos-intel`.
-- `test.desktop-command` is the command that opens the window. Set it when `install.sh` and `install.ps1` take a version tag and put the commands in place without a menu entry. [check_commands.py](scripts/check_commands.py) then checks the archive and those scripts.
+- `test.desktop-command` is the command that opens the window. With it, `install.sh` and `install.ps1` take a version tag and put the commands in place. [check_commands.py](scripts/check_commands.py) then checks the archive and those scripts.
 - `test.install` can run the tests again with the released programs, on every system.
 - `test.install-restores` names the systems, `linux`, `macos` or `windows`, where the install script puts every command back when it could not replace one of them.
 
@@ -209,9 +237,16 @@ jobs:
       contents: read
       pages: write # Only main publishes.
       id-token: write
-    with:
-      files: scripts/install.ps1 scripts/install.sh
 ```
+
+An app whose website serves the [install scripts](#install-scripts) says so in `packaging/app.toml`:
+
+```toml
+[install]
+website = true
+```
+
+`install.sh` and `install.ps1` are then in the website's main folder: the app's own ones, or the ones that BuildWiz makes. They need no `files` input.
 
 The shared styles, header, footer, font, mark and analytics control come from [DesignWiz](https://github.com/BatchRouter/DesignWiz/tree/main/website), at the commit that `pages.yml` names. Its guide tells how a page names where they go, and how to [see a website from a checkout](https://github.com/BatchRouter/DesignWiz/tree/main/website#see-a-page-from-a-checkout). The website's folder and header button are in DesignWiz's `website/projects.json`, so a new app is added there first.
 

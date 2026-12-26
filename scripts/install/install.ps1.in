@@ -1,0 +1,363 @@
+# Installs @@name@@ for this account on Windows. It needs no administrator.
+#:if tag
+#   .\install.ps1 vX.Y.Z
+# from @@repository@@/releases/download/vX.Y.Z/install.ps1
+#:else
+#   irm @@repository@@/releases/latest/download/install.ps1 | iex
+# A specific version: set $env:@@env@@_VERSION to a tag such as v1.2.3 first, or
+#   & ([scriptblock]::Create((irm <this file's address>))) -Version v1.2.3
+#:if setup
+# -Interactive, or $env:@@env@@_INTERACTIVE = '1', shows the setup's own pages.
+#:end
+#:if portable
+# -InstallDir <folder>, or $env:@@env@@_INSTALL_DIR, installs into another folder.
+# -NoPathUpdate, or $env:@@env@@_NO_PATH_UPDATE = '1', leaves your PATH as it is.
+#:end
+#:end
+# The download is checked against the release's list of SHA-256 checksums before it is opened.
+# BuildWiz makes this file from the app's packaging/app.toml: https://github.com/BatchRouter/BuildWiz
+#:if tag
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+#:if path
+    [string] $Tag,
+    [switch] $NoPath
+#:else
+    [string] $Tag
+#:end
+)
+#:end
+#:if portable
+[CmdletBinding()]
+param(
+    [string] $Version = $env:@@env@@_VERSION,
+    [string] $InstallDir = $env:@@env@@_INSTALL_DIR,
+    [switch] $NoPathUpdate = ($env:@@env@@_NO_PATH_UPDATE -eq '1')
+)
+#:end
+
+# Everything runs in its own scope, so `irm | iex` leaves your session's settings alone,
+# and PowerShell reads all of it before it runs a line.
+& {
+#:if tag
+#:if path
+    param([string] $Tag, [bool] $NoPath)
+#:else
+    param([string] $Tag)
+#:end
+#:elif portable
+    param([string] $Version, [string] $InstallDir, [bool] $NoPathUpdate)
+#:else
+    [CmdletBinding()]
+    param(
+        [string] $Version = $env:@@env@@_VERSION,
+        [switch] $Interactive
+    )
+#:end
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    $app = @@app@@
+    $slug = @@slug@@
+    $releases = @@releases@@
+    $checksums = @@checksums@@
+
+#:if tag
+    if ($Tag -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Usage: .\install.ps1 vMAJOR.MINOR.PATCH' }
+#:if oldest
+    if ([version] $Tag.Substring(1) -lt [version] @@oldest@@) { throw "This installer needs $app @@oldest_text@@ or later." }
+#:end
+    $version = $Tag.Substring(1)
+#:else
+    if ($Version -and $Version -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') {
+        throw "Write the version like v1.2.3, not '$Version'."
+    }
+#:end
+#:if setup
+    if ($env:@@env@@_INTERACTIVE -eq '1') { $Interactive = [switch] $true }
+#:end
+
+    $processor = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    if ($env:OS -ne 'Windows_NT') { throw "This installer is for Windows." }
+    $file = switch ($processor) {
+@@platforms@@
+        default { throw "There is no $app for this processor." }
+    }
+
+#:if portable
+    if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\$app" }
+    $directory = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
+#:elif tag
+    $directory = Join-Path $env:LOCALAPPDATA $app
+#:end
+
+    function Receive-ReleaseFile([string] $Url, [string] $Path) {
+#:if tag
+        curl.exe -q --proto '=https' --proto-redir '=https' --fail --silent --show-error `
+            --location --retry 3 --output $Path $Url
+        if ($LASTEXITCODE -ne 0) { throw "Could not download $Url" }
+#:else
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
+#:end
+    }
+    function Get-Digest([string] $Path) {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try {
+                [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+            } finally {
+                $sha256.Dispose()
+            }
+        } finally {
+            $stream.Dispose()
+        }
+    }
+
+    $protocols = [Net.ServicePointManager]::SecurityProtocol
+    # .FullName: Windows PowerShell 5.1 turns a DirectoryInfo into its bare name.
+    $scratch = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) "$slug-install-$([Guid]::NewGuid().ToString('N'))")).FullName
+#:if zip
+    $stage = $null
+    $lock = $null
+    $keepStage = $false
+#:end
+    try {
+        # An older PowerShell does not offer TLS 1.2 by itself.
+        [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
+#:if preview
+        # GitHub never calls a preview the latest release, so ask for the newest one.
+        if (-not $Version) {
+            $Version = (Invoke-RestMethod -UseBasicParsing -Uri @@api@@)[0].tag_name
+            if ($Version -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Could not find the newest release.' }
+        }
+#:end
+#:if tag
+        $source = "$releases/download/$Tag"
+#:else
+        $source = if ($Version) { "$releases/download/$Version" } else { "$releases/latest/download" }
+#:end
+#:if versioned
+        $file = $file.Replace('{version}', $version)
+#:end
+
+        $list = Join-Path $scratch $checksums
+        Receive-ReleaseFile "$source/$checksums" $list
+        $pattern = '\A([0-9a-fA-F]{64})[ \t]+\*?' + [regex]::Escape($file) + '\z'
+        $records = @([IO.File]::ReadAllLines($list) | Where-Object { ($_ -split '[ \t]+\*?', 2)[1] -ceq $file })
+        if ($records.Count -ne 1 -or $records[0] -cnotmatch $pattern) { throw "Invalid or missing checksum for $file." }
+        $expected = $Matches[1]
+        $download = Join-Path $scratch $file
+        Receive-ReleaseFile "$source/$file" $download
+        if ((Get-Digest $download) -ne $expected) {
+            throw "Checksum mismatch for $file. The download is damaged, nothing was installed."
+        }
+
+#:if setup
+        Unblock-File -LiteralPath $download
+        if ($Interactive) {
+            $process = Start-Process -FilePath $download -Wait -PassThru
+        } else {
+            $process = Start-Process -FilePath $download -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' `
+                -WindowStyle Hidden -Wait -PassThru
+        }
+        if ($process.ExitCode -ne 0) { throw "The setup ended with status $($process.ExitCode)." }
+
+        # The setup remembers where it put the app.
+        $key = @@uninstall_key@@
+        $directory = (Get-ItemProperty -LiteralPath $key -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
+        if (-not $directory) { $directory = Join-Path $env:LOCALAPPDATA "Programs\$app" }
+        $directory = $directory.TrimEnd('\')
+        if (Test-Path -LiteralPath $directory -PathType Container) {
+            # Downloaded files carry the "from the internet" mark. These were checked above.
+            Get-ChildItem -LiteralPath $directory -File | Unblock-File
+        }
+        Write-Host "$app is installed. You find it in the Start menu."
+#:if short
+        # The setup added the folder to your PATH. This window gets it too.
+        foreach ($name in @(@@short@@)) {
+            if (Test-Path -LiteralPath (Join-Path $directory "$name.exe") -PathType Leaf) {
+                if (($env:Path -split ';') -notcontains $directory) { $env:Path = "$env:Path;$directory" }
+                Write-Host "Try $name --help (open a new terminal if the command is not found)."
+                break
+            }
+        }
+#:end
+#:else
+        $unpacked = Join-Path $scratch 'kit'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($download, $unpacked)
+        $commands = @(foreach ($name in @(@@commands@@)) {
+            if (Test-Path -LiteralPath (Join-Path $unpacked "$name.exe") -PathType Leaf) {
+                $name
+#:if optional
+            } elseif (@(@@optional@@) -cnotcontains $name) {
+                # Older releases do not have the others.
+#:else
+            } else {
+#:end
+                throw "The package has no $name.exe."
+            }
+        })
+#:if tag
+        foreach ($name in $commands) {
+            # The pipeline makes PowerShell wait for a program that has a window.
+            $says = (& (Join-Path $unpacked "$name.exe") --version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or ($says -cne "$name $version" -and $says -cne "$slug $version")) {
+                throw "The downloaded $name.exe did not report $name $version."
+            }
+        }
+        $files = @($commands | ForEach-Object { "$_.exe" })
+#:else
+        # Never replace an unrelated program that happens to have the same name.
+        foreach ($name in $commands) {
+            $existing = Join-Path $directory "$name.exe"
+            if (Test-Path -LiteralPath $existing -PathType Leaf) {
+                $says = (& $existing --version | Out-String).Trim()
+                if ($LASTEXITCODE -ne 0 -or $says -notmatch @@ours@@) { throw "An unrelated program already exists at $existing." }
+            }
+        }
+        # .NET gives the same form of a path to the folder and to the files in it.
+        $root = (Get-Item -LiteralPath $unpacked).FullName
+        $files = @(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1) })
+#:end
+        foreach ($relative in $files) {
+            $destination = Join-Path $directory $relative
+            if ([IO.Directory]::Exists($destination)) { throw "The installation destination $destination is a directory." }
+        }
+
+        [IO.Directory]::CreateDirectory($directory) | Out-Null
+        $lock = New-Object IO.FileStream((Join-Path $directory '.install.lock'), [IO.FileMode]::OpenOrCreate,
+            [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+        # Make every new file on the same disk first. Then each takes its place in one step,
+        # and an error puts the earlier files back.
+        $stage = Join-Path $directory ('.install-' + [Guid]::NewGuid().ToString('N'))
+        foreach ($relative in $files) {
+            $new = Join-Path "$stage\new" $relative
+            [IO.Directory]::CreateDirectory((Split-Path $new)) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $unpacked $relative) -Destination $new
+        }
+        $updated = @()
+        try {
+            foreach ($relative in $files) {
+                $destination = Join-Path $directory $relative
+                $new = Join-Path "$stage\new" $relative
+                [IO.Directory]::CreateDirectory((Split-Path $destination)) | Out-Null
+                if ([IO.File]::Exists($destination)) {
+                    $old = Join-Path "$stage\old" $relative
+                    [IO.Directory]::CreateDirectory((Split-Path $old)) | Out-Null
+                    [IO.File]::Replace($new, $destination, $old)
+                } else {
+                    [IO.File]::Move($new, $destination)
+                }
+                $updated += $relative
+            }
+        } catch {
+            $failure = $_
+            foreach ($relative in $updated) {
+                $destination = Join-Path $directory $relative
+                $old = Join-Path "$stage\old" $relative
+                try {
+                    if ([IO.File]::Exists($old)) {
+                        [IO.File]::Replace($old, $destination, [NullString]::Value)
+                    } else {
+                        [IO.File]::Delete($destination)
+                    }
+                } catch {
+                    $keepStage = $true
+                    Write-Warning "Could not put $destination back. The earlier files are in $stage. $_"
+                }
+            }
+            throw $failure
+        }
+#:if portable
+        # Downloaded files carry the "from the internet" mark. These were checked above.
+        foreach ($relative in $files) { Unblock-File -LiteralPath (Join-Path $directory $relative) }
+#:end
+        foreach ($name in $commands) { Write-Host "Installed $(Join-Path $directory "$name.exe")" }
+#:if shortcut
+
+        if ($commands -ccontains @@shortcut_program@@) {
+            $menu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+            [IO.Directory]::CreateDirectory($menu) | Out-Null
+            $target = Join-Path $directory @@shortcut_file@@
+            $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu "$app.lnk"))
+            $shortcut.TargetPath = $target
+            $shortcut.Arguments = @@shortcut_arguments@@
+#:if home
+            $shortcut.WorkingDirectory = $env:USERPROFILE
+#:else
+            $shortcut.WorkingDirectory = $directory
+#:end
+            $shortcut.IconLocation = "$target,0"
+            $shortcut.Description = "Open $app"
+#:if minimized
+            # Keeps the terminal that the command opens out of the way.
+            $shortcut.WindowStyle = 7
+#:end
+            $shortcut.Save()
+        }
+#:end
+#:if path
+
+        if (-not @@no_path@@) {
+            # Through the registry: [Environment] would replace %VARIABLES% in your PATH with their current values.
+            $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+            try {
+                $userPath = [string] $environment.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                $present = $userPath -split ';' | Where-Object {
+                    [Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')).TrimEnd('\') -ieq $directory.TrimEnd('\')
+                }
+                if (-not $present) {
+                    $newPath = if ($userPath) { "$($userPath.TrimEnd(';'));$directory" } else { $directory }
+                    $kind = if ($environment.GetValueNames() -icontains 'Path') {
+                        $environment.GetValueKind('Path')
+                    } else {
+                        [Microsoft.Win32.RegistryValueKind]::ExpandString
+                    }
+                    $environment.SetValue('Path', $newPath, $kind)
+                }
+            } finally {
+                $environment.Dispose()
+            }
+            if (-not $present) {
+                # Tell running programs, so new terminals see the change.
+                Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class @@name@@Shell {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wparam,
+        string lparam, uint flags, uint timeout, out UIntPtr result);
+}
+"@
+                $result = [UIntPtr]::Zero
+                [@@name@@Shell]::SendMessageTimeout([IntPtr]0xffff, 0x001a, [UIntPtr]::Zero,
+                    'Environment', 2, 1000, [ref]$result) | Out-Null
+                Write-Host 'Open a new terminal to use the installed commands.'
+            }
+            if (($env:Path -split ';') -notcontains $directory) { $env:Path += ";$directory" }
+        }
+#:end
+#:end
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $protocols
+#:if zip
+        if ($lock) {
+            if ($stage -and -not $keepStage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force }
+            $lock.Dispose()
+        }
+#:end
+        Remove-Item -LiteralPath $scratch -Recurse -Force
+    }
+#:if tag
+#:if path
+} $Tag ([bool] $NoPath)
+#:else
+} $Tag
+#:end
+#:elif portable
+} $Version $InstallDir ([bool] $NoPathUpdate)
+#:else
+} @args
+#:end

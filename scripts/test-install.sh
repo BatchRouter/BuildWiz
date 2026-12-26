@@ -18,7 +18,7 @@ cat > "$stage/bin/curl" <<SH
 #!/bin/sh
 last= out= url=
 for word do
-    if [ "\$last" = -o ]; then out=\$word; fi
+    case "\$last" in -o | --output) out=\$word ;; esac
     case "\$word" in $APP_REPOSITORY/releases/*) url=\$word ;; esac
     last=\$word
 done
@@ -33,7 +33,9 @@ cp "$files/\$name" "\$out"
 if [ -e "$stage/damaged" ]; then echo damaged >> "\$out"; fi
 SH
 chmod +x "$stage/bin/curl"
-run() { env -u XDG_DATA_HOME HOME="$home" PATH="$stage/bin:/usr/bin:/bin:/usr/sbin:/sbin" sh "$APP_ROOT/install.sh" "$@"; }
+# The app's own install.sh, or the one that BuildWiz made for it.
+script=${APP_INSTALL_SH:?app.py sets this}
+run() { env -u XDG_DATA_HOME HOME="$home" PATH="$stage/bin:/usr/bin:/bin:/usr/sbin:/sbin" sh "$script" "$@"; }
 refuses() {
     touch "$stage/damaged"
     if run --version "v$version"; then
@@ -44,9 +46,9 @@ refuses() {
 }
 
 # Half of the script does nothing, and a damaged download too.
-lines=$(wc -l < "$APP_ROOT/install.sh")
+lines=$(wc -l < "$script")
 for part in $((lines / 2)) $((lines - 1)); do
-    head -n "$part" "$APP_ROOT/install.sh" | HOME="$home" PATH="$stage/bin:/usr/bin:/bin" sh -s -- --version "v$version" 2>/dev/null || true
+    head -n "$part" "$script" | HOME="$home" PATH="$stage/bin:/usr/bin:/bin" sh -s -- --version "v$version" 2>/dev/null || true
     [[ -z "$(ls -A "$home")" ]]
 done
 refuses

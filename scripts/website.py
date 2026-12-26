@@ -10,6 +10,9 @@ PRODUCT is the repository's name. FILES are files of the app that the website se
 folder, separated by spaces or lines. CHECK is a script of the app for what only that website needs.
 It gets the built website in SITE, may change it, and keeps it from being published for now by
 writing to the file HOLD. PUBLISH says whether this run publishes.
+
+With `website = true` under [install] in packaging/app.toml, the website also serves the app's
+install.sh and install.ps1: its own ones, or the ones that BuildWiz makes.
 """
 
 from html.parser import HTMLParser
@@ -20,6 +23,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import tomllib
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
@@ -145,15 +149,32 @@ def run_check(script, site, hold):
                    env={**os.environ, "SITE": str(site), "HOLD": str(hold)})
 
 
+def install_scripts(folder, named):
+    """Write the install scripts that packaging/app.toml asks the website to have, except those in `named`."""
+    settings = Path("packaging/app.toml")
+    if not settings.is_file() or not tomllib.loads(settings.read_text(encoding="utf-8")).get("install", {}).get("website"):
+        return []
+    import app
+    import installs
+
+    root = Path.cwd()
+    found = app.settings(root)
+    wanted = sorted(app.scripts(found) - {Path(file).name for file in named})
+    return [installs.write(found, name, folder, root) for name in wanted]
+
+
 def build(design, out, product, files, check, publish):
     """Build the website into `out` and say whether to publish it."""
     out = out.resolve()
     command = [sys.executable, "-B", str(design / "website" / "apply.py"), ".", "--out", str(out),
                "--name", product, "--no-ignore-file"]
-    for file in files:
-        command += ["--file", file]
-    subprocess.run(command, check=True)
-    check_syntax(out, files)
+    # DesignWiz takes only files from inside the checkout. They are gone again before the app's check runs.
+    with TemporaryDirectory(prefix=".install-scripts-", dir=".") as folder:
+        made = install_scripts(Path(folder), files)
+        for file in [*files, *(Path(os.path.relpath(path)).as_posix() for path in made)]:
+            command += ["--file", file]
+        subprocess.run(command, check=True)
+    check_syntax(out, [*files, *(str(out / path.name) for path in made)])
     with TemporaryDirectory() as folder:
         hold = Path(folder) / "hold"
         if check:
