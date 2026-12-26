@@ -100,15 +100,7 @@ try {
         if (-not $refused) { throw 'install.ps1 accepted a damaged download.' }
     }
 
-    $app = Start-Process -FilePath (Join-Path $place $window) -PassThru
-    $handle = 0
-    for ($try = 0; $try -lt 60 -and $handle -eq 0 -and -not $app.HasExited; $try++) {
-        Start-Sleep -Milliseconds 500
-        $app.Refresh()
-        $handle = $app.MainWindowHandle
-    }
-    if ($handle -eq 0) { Write-Warning 'No window. A test computer without a graphics driver cannot show one.' }
-    if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
+    & (Join-Path $PSScriptRoot 'window.ps1') (Join-Path $place $window)
 
     $removed = Start-Process -FilePath (Join-Path $place 'unins000.exe') -ArgumentList $quiet -Wait -PassThru
     if ($removed.ExitCode -ne 0) { throw "The uninstaller ended with status $($removed.ExitCode)." }

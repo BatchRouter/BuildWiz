@@ -54,7 +54,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
 4. Link every file in `README.md` and in `docs/releases/<version>.md`. `python3 ../BuildWiz/scripts/app.py downloads` in the app's checkout prints a table with all of them, and `downloads latest` prints it with links to the newest release. The build names each link that is missing.
 5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
 
-`<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. The program is called `<name>` in small letters.
+`<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. It has to open on GitHub's Windows computers, which have no graphics driver, so OpenGL alone is not enough there. The program is called `<name>` in small letters.
 
 To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` has to be the same.
 
@@ -96,7 +96,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 
 An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. Files in `packaging/linux/share` go to `/usr/share`, and to `share` in the Linux archive together with the menu entry and the icon. A menu entry there replaces the one that is made from the settings. `packaging/windows/setup.iss` adds sections to the setup.
 
-On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window, and on Windows `pwsh "$BUILDWIZ/windows/window.ps1" <program>` does. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
 
 ### An app with commands
 

@@ -58,6 +58,16 @@
       ]
     }
   ],
+  "lifthrasiir/hexf": [
+    {
+      "files": {
+        "": "cc0-1.0.txt"
+      },
+      "revisions": [
+        "4225763d744183d720f575ae96d04161b4d08ea0"
+      ]
+    }
+  ],
   "madsmtm/objc2": [
     {
       "files": {
