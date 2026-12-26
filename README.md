@@ -45,7 +45,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.6.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.7.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -160,6 +160,7 @@ files = ["example-macos-universal.tar.gz"]
 - The files belong in `dist`, under the names that this setup gives them. `files` names those that only your app has, and `leave-out` takes away formats you do not make. A build fails when a file is missing.
 - `test.linux`, `test.windows` and `test.macos` run in a job of their own, once for each kind. Without them there is no such job. Format and Clippy checks are up to you.
 - `commands` names every program except the one in `window`.
+- Windows programs have to bring the Visual C++ runtime along, because a fresh Windows does not have it. The build sets the Rust flag for that and fails when a program still needs the runtime. A script that sets `RUSTFLAGS` itself has to keep `-C target-feature=+crt-static`.
 - The scripts can use the ones here, such as `"$BUILDWIZ/linux/appimage.sh"`, `"$BUILDWIZ/macos/installer.sh"` and `"$BUILDWIZ/windows/install-compiler.ps1"`. The pinned Rust and the usual Ubuntu packages are installed already.
 
 The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`. A system whose archive you leave out and do not make is not in the `.ewz`.
@@ -193,7 +194,7 @@ With `preview = true` a release is marked as a prerelease on GitHub and never be
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.6.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.7.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -201,8 +202,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.7.0 -m "Say what changed" <commit on main>
-git push origin v1.7.0
+git tag -a v1.8.0 -m "Say what changed" <commit on main>
+git push origin v1.8.0
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
@@ -267,7 +268,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.6.0
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.7.0
    permissions:
      contents: write
      packages: read

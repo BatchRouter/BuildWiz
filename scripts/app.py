@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -219,8 +220,8 @@ def environment(app, number):
         "APP_HAS_INSTALL_TEST": "1" if app.get("test.install") or app.get("test.desktop-command") else "",
         "MACOSX_DEPLOYMENT_TARGET": "11.0", "RUSTUP_TOOLCHAIN": RUST, "CARGO_TERM_COLOR": "always",
         "PYTHONDONTWRITEBYTECODE": "1",
-        # The program then needs no separate Visual C++ runtime.
-        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" and not own(app) else {}),
+        # The programs then bring the Visual C++ runtime along.
+        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" else {}),
     }
 
 
@@ -431,6 +432,19 @@ def pack(app, system, kind):
         bash(f"{system}/package.sh", number, kind, built(system, kind), "target/documents", "dist")
 
 
+def need_runtime(folder):
+    """The Windows programs that need the Visual C++ runtime. A fresh Windows does not have it, so they would not start."""
+    def programs():
+        for path in sorted(Path(folder).iterdir()):
+            if path.suffix == ".zip":
+                with zipfile.ZipFile(path) as archive:
+                    yield from ((f"{path.name}/{name}", archive.read(name)) for name in archive.namelist())
+            elif path.is_file():
+                yield path.name, path.read_bytes()
+    return [name for name, data in programs()
+            if name.lower().endswith((".exe", ".dll")) and re.search(rb"vcruntime140|msvcp140", data, re.IGNORECASE)]
+
+
 def check(app, system, kind):
     if own(app):
         if missing := [name for name in files_of(app, f"{system}-{kind}") if not Path("dist", name).is_file()]:
@@ -439,6 +453,8 @@ def check(app, system, kind):
         powershell("windows/test.ps1", "-Architecture", kind, "-Files", "dist")
     else:
         bash(f"{system}/test.sh", os.environ["APP_VERSION"], kind, "dist")
+    if system == "windows" and (found := need_runtime("dist")):
+        raise ValueError(f"A fresh Windows cannot start these, they need the Visual C++ runtime: {', '.join(found)}")
     name = f"{system}-{kind}"
     own_commands(app.get("test.files", []), timeout=600, system=name)
     if kind != "universal":
