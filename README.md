@@ -119,6 +119,7 @@ The scripts download over HTTPS, check the SHA-256 checksum before they unpack o
 | `install.optional` | Commands that older releases do not have. |
 | `install.oldest` | The oldest version the scripts can install, as in `"0.3.0"`. |
 | `install.shortcut-minimized`, `install.shortcut-in-home` | The Start menu entry opens the terminal window minimized, or starts in the home folder. |
+| `install.website` | `true` when the [website](#websites) serves the install scripts. |
 | `install.after`, `install.after-failed` | An option the app is started with after the install, as in `"--get-helper"`, and what to say when that fails. |
 
 An app whose install does more than this keeps its own `install.sh` or `install.ps1` in the main folder or in `scripts/`, and that one is used. There is no `install.sh` template for an app with `[aliases]`.
@@ -236,9 +237,16 @@ jobs:
       contents: read
       pages: write # Only main publishes.
       id-token: write
-    with:
-      files: scripts/install.ps1 scripts/install.sh
 ```
+
+An app whose website serves the [install scripts](#install-scripts) says so in `packaging/app.toml`:
+
+```toml
+[install]
+website = true
+```
+
+`install.sh` and `install.ps1` are then in the website's main folder: the app's own ones, or the ones that BuildWiz makes. They need no `files` input.
 
 The shared styles, header, footer, font, mark and analytics control come from [DesignWiz](https://github.com/BatchRouter/DesignWiz/tree/main/website), at the commit that `pages.yml` names. Its guide tells how a page names where they go, and how to [see a website from a checkout](https://github.com/BatchRouter/DesignWiz/tree/main/website#see-a-page-from-a-checkout). The website's folder and header button are in DesignWiz's `website/projects.json`, so a new app is added there first.
 

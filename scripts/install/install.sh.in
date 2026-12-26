@@ -205,7 +205,8 @@ main() {
         else
 #:if optional
             # Older releases do not have all of these.
-            case " @@optional@@ " in *" $name "*) ;; *) fail "The package has no $name." ;; esac
+            optional=@@optional@@
+            case " $optional " in *" $name "*) ;; *) fail "The package has no $name." ;; esac
 #:else
             fail "The package has no $name."
 #:end

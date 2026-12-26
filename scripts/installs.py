@@ -143,7 +143,7 @@ def shell(app, repository):
         # What the menu entry and the message at the end run.
         "menu_program": app["test.desktop-command"].split()[0] if tag else setup.window(app),
         "commands": sh(" ".join(commands(first))), "mac_commands": sh(" ".join(commands("macos"))),
-        "optional": " ".join(app.get("install.optional", [])), "menu_words": "".join(f" {word}" for word in words),
+        "optional": sh(" ".join(app.get("install.optional", []))), "menu_words": "".join(f" {word}" for word in words),
         "ours": sh(f"^({'|'.join(every)}) "), "short": " ".join(short),
         "after": app.get("install.after", ""), "after_failed": sh(app.get("install.after-failed", "That step failed.")),
     }

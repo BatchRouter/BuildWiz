@@ -8,6 +8,8 @@ from unittest import mock
 
 from importlib.util import module_from_spec, spec_from_file_location
 
+import test_installs
+
 
 SPEC = spec_from_file_location("wiz_website", Path(__file__).with_name("website.py"))
 wiz = module_from_spec(SPEC)
@@ -118,6 +120,27 @@ class WebsiteTest(unittest.TestCase):
     def test_publishes_only_when_the_run_does(self):
         self.assertTrue(self.build())
         self.assertFalse(self.build(publish=False))
+
+    def test_install_scripts_when_the_app_asks_for_them(self):
+        test_installs.make(self.app)
+        settings = self.app / "packaging/app.toml"
+        out = self.root / "out"
+        with mock.patch.object(wiz, "check_syntax") as syntax:
+            self.build()
+            self.assertFalse((out / "install.sh").exists())
+            settings.write_text(settings.read_text(encoding="utf-8") + "[install]\nwebsite = true\n", encoding="utf-8")
+            self.build()
+            for name in "install.sh", "install.ps1":
+                self.assertIn(b"BuildWiz makes this file", (out / name).read_bytes())
+            self.assertEqual(syntax.call_args.args[1], [str(out.resolve() / name) for name in ("install.ps1", "install.sh")])
+            # The app's own script wins, also one that `files` already names.
+            (self.app / "scripts").mkdir()
+            (self.app / "scripts/install.sh").write_bytes(b"own\n")
+            for files in (), ("scripts/install.sh",):
+                self.build(files=files)
+                self.assertEqual((out / "install.sh").read_bytes(), b"own\n")
+                self.assertTrue((out / "install.ps1").is_file())
+        self.assertEqual(list(self.app.glob(".install-scripts-*")), [])
 
     def test_a_mistake_stops_the_build(self):
         self.write("index.html", INDEX + '<a href="absent">x</a>')

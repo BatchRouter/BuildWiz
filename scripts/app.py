@@ -67,7 +67,7 @@ SETTINGS = {
     "install.portable": (bool, False), "install.path": (bool, False), "install.menu-entry": (bool, False),
     "install.macos": (str, False), "install.optional": (list, False), "install.oldest": (str, False),
     "install.shortcut-minimized": (bool, False), "install.shortcut-in-home": (bool, False),
-    "install.after": (str, False), "install.after-failed": (str, False),
+    "install.after": (str, False), "install.after-failed": (str, False), "install.website": (bool, False),
 }
 
 
