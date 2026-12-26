@@ -260,6 +260,17 @@ class ShellTest(Test):
         (self.bin / "tw").unlink()
         (self.bin / "tw").symlink_to("/bin/true")
         self.refuses("unrelated command", "v1.2.3")
+        # What older releases left: the second name as a link to the first one beside it.
+        (self.bin / "tw").unlink()
+        (self.bin / "tw").symlink_to("testwiz")
+        self.installs("v1.2.3")
+        self.assertFalse((self.bin / "tw").is_symlink())
+        self.assertFalse((self.bin / "testwiz").is_symlink())
+        # The program that the link points at still has to be the app's own.
+        (self.bin / "tw").unlink()
+        (self.bin / "tw").symlink_to("testwiz")
+        (self.bin / "testwiz").write_text("#!/bin/sh\necho 'other 1.0'\n")
+        self.refuses("unrelated program", "v1.2.3")
 
     def test_an_old_release(self):
         self.release("terminal-app")

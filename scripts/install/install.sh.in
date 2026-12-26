@@ -247,13 +247,15 @@ main() {
     # Never replace an unrelated program that happens to have the same name.
     for name in $present; do
         if [ -L "$bin/$name" ]; then
+            link=$(readlink "$bin/$name")
 #:if bundle
-            if [ "$system" != Darwin ] || [ "$(readlink "$bin/$name")" != "$destination/Contents/MacOS/$name" ]; then
-                fail "An unrelated command already exists at $bin/$name."
-            fi
-#:else
-            fail "An unrelated command already exists at $bin/$name."
+            if [ "$system" = Darwin ] && [ "$link" = "$destination/Contents/MacOS/$name" ]; then continue; fi
 #:end
+            # Older releases linked a second name to the first one beside it, which is checked by itself.
+            for other in $present; do
+                if [ "$link" = "$other" ] && [ "$link" != "$name" ]; then continue 2; fi
+            done
+            fail "An unrelated command already exists at $bin/$name."
         elif [ -e "$bin/$name" ]; then
             if [ ! -f "$bin/$name" ] || ! "$bin/$name" --version 2>/dev/null | grep -Eq @@ours@@; then
                 fail "An unrelated program already exists at $bin/$name."
