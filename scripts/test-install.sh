@@ -14,14 +14,22 @@ sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 
 
 # Gives install.sh this build's files. Only an app that says it needs the network gets anything else.
 real_curl=$(command -v curl)
+preview_api="https://api.github.com/repos/${APP_REPOSITORY#https://github.com/}/releases?per_page=1"
 cat > "$stage/bin/curl" <<SH
 #!/bin/sh
 last= out= url=
 for word do
     case "\$last" in -o | --output) out=\$word ;; esac
-    case "\$word" in $APP_REPOSITORY/releases/*) url=\$word ;; esac
+    case "\$word" in
+        $APP_REPOSITORY/releases/* | "$preview_api") url=\$word ;;
+    esac
     last=\$word
 done
+# Preview installers discover the version from the releases API first.
+if [ "\$url" = "$preview_api" ]; then
+    printf '%s\n' '[{"tag_name":"v$version","prerelease":true}]' > "\$out"
+    exit 0
+fi
 if [ -z "\$url" ] && [ -n "$APP_INSTALLER_USES_NETWORK" ]; then exec '$real_curl' "\$@"; fi
 case "\${url%/*}" in
     "$APP_REPOSITORY/releases/download/v$version" | "$APP_REPOSITORY/releases/latest/download") ;;
