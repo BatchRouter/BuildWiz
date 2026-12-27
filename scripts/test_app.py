@@ -69,6 +69,7 @@ class AppTest(unittest.TestCase):
             SETTINGS + '[aliases]\ntestwiz = "testwiz"\n': "aliases needs .* testwiz",
             SETTINGS + '[aliases]\n"a b" = "testwiz"\n': "not a program name",
             'checksums = "sums.txt"\n' + SETTINGS: "must start with SHA256SUMS",
+            'release-key = "BEGIN PRIVATE KEY"\n' + SETTINGS: "release-key must be the public key",
             SETTINGS + '[macos]\neach-processor = [".zip"]\n': "each-processor can have",
             SETTINGS + '[test]\nalso = ["bsd"]\n': "test.also can have",
             SETTINGS + '\n[test]\ndesktop-command = "tw desktop"\n': "one of the commands",

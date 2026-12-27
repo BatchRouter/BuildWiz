@@ -75,6 +75,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `appimages`, `ewz-id`, `checksums`, `[aliases]`, `linux.replaces`, `macos.app-in-archive`, `macos.each-processor`, `windows.archives`, `windows.registry-key`, `windows.shortcut-id` | For an app that was [published before](#an-app-that-was-published-before). |
 | `website` | Folders and files of the app's website, such as `["site"]`. A change in them alone [needs no new build](#when-it-builds). |
 | `leave-out` | Formats this app does not publish, by the end of their names: `[".pkg", ".rpm"]`. |
+| `release-key` | The public key of an app with [signed releases](#signed-releases). |
 | `more-jobs` | `true` for an app that checks the files in [more jobs of its own](#more-jobs-of-your-own) before a release. |
 | `[own]` | For [an app with packaging of its own](#an-app-with-packaging-of-its-own). |
 | `mcpb` | For [an MCP server](#an-mcp-server). |
@@ -216,6 +217,22 @@ People, install scripts and other tools know the names of files that are out alr
 ### Previews
 
 With `preview = true` a release is marked as a prerelease on GitHub and never becomes the newest one. Links to `releases/latest` keep pointing at the last real release, and so do the updates of the AppImage. Take the line out for the first real release.
+
+### Signed releases
+
+An app that updates itself should only take a release that comes from you. A signed release has one more file, `RELEASE.sig`. It is an Ed25519 signature in hex over a line with the app's name and the version, such as `Example 1.2.0`, and then `SHA256SUMS` as it is published. The app checks it with the public key that it holds.
+
+1. Run this once in the app's checkout. You need to be an administrator of the repository, with [gh](https://cli.github.com) signed in:
+
+   ```sh
+   python ../BuildWiz/scripts/sign.py new-key <file for the backup>
+   ```
+
+   It makes the key and stores it on GitHub as `RELEASE_KEY` in the environment `release`, which opens for version tags alone. Move the backup to a safe place away from the computer. Copies people have installed only know this key, so a lost one means that they stop updating.
+2. Put the line it shows, `release-key = "..."`, in `packaging/app.toml`, above the first `[table]`, and the same key in the app.
+3. Add `secrets: inherit` to the job that calls `app.yml`. Without it GitHub does not hand the key over.
+
+A release stops before anything is published when the key is missing or is not the one in `release-key`. Limit who can make version tags in the repository's rules, because a tag is what signs.
 
 ## Websites
 

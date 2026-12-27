@@ -52,7 +52,7 @@ SETTINGS = {
     "summary": (str, True), "description": (str, True), "systems": (list, False), "git-libraries": (list, False),
     "commands": (list, False), "window": (str, False), "archives": (str, False), "preview": (bool, False),
     "appimages": (str, False), "mcpb": (str, False), "leave-out": (list, False), "ewz-id": (str, False),
-    "checksums": (str, False), "aliases": (dict, False),
+    "checksums": (str, False), "release-key": (str, False), "aliases": (dict, False),
     "macos.app-in-archive": (bool, False), "macos.each-processor": (list, False),
     "linux.comment": (str, False), "linux.categories": (str, "linux"), "linux.section": (str, False),
     "linux.needs": (list, False), "linux.build": (list, False), "linux.commands": (list, False),
@@ -110,6 +110,8 @@ def settings(root=ROOT):
             raise ValueError(f"{key} must be a file name with {{target}} or {{system}} in it, and {{version}} when you want that")
     if not re.fullmatch(r"SHA256SUMS[A-Za-z0-9.]*", found.get("checksums", "SHA256SUMS")):
         raise ValueError("checksums must start with SHA256SUMS")
+    if not re.fullmatch(r"[0-9a-f]{64}", found.get("release-key", "0" * 64)):
+        raise ValueError("release-key must be the public key that sign.py new-key shows")
     if set(found.get("macos.each-processor", [])) - {".dmg", ".pkg"}:
         raise ValueError('macos.each-processor can have ".dmg" and ".pkg"')
     if found.get("linux.ubuntu", "22.04") not in ("22.04", "24.04"):
@@ -392,7 +394,7 @@ def plan(app):
         "test": json.dumps(tests["linux"] + tests["windows"]), "build": json.dumps(builds["linux"] + builds["windows"]),
         "mac-test": json.dumps(tests["macos"]), "mac-build": json.dumps(builds["macos"]),
         "universal": json.dumps(universal(app)), "tree": tree, "passed": passed,
-        "preview": preview,
+        "preview": preview, "signed": json.dumps("release-key" in app),
     }
     return "".join(f"{key}={value}\n" for key, value in outputs.items())
 
