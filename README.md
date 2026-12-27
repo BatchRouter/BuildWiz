@@ -18,6 +18,8 @@ BuildWiz also [makes the two install scripts](#install-scripts) from the app's s
 
 The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
 
+[BuildWiz 1.8.0](docs/releases/1.8.0.md) includes the reusable workflows, packaging scripts and tests. For an app, pin the commit behind the tag in its workflow.
+
 ## When it builds
 
 A pull request and a version tag start it. A push to `dev` or `main` does not.
@@ -47,7 +49,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.7.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -279,7 +281,7 @@ Every run checks the whole website: each local link, image and `#anchor` leads s
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.7.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -353,7 +355,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.7.0
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.8.0
    permissions:
      contents: write
      packages: read
