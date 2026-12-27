@@ -216,6 +216,17 @@ class ShellTest(Test):
         self.assertIn(message, done.stderr)
         self.assertEqual(self.everything(), before)
 
+    def test_a_download_cut_in_the_last_line_runs_nothing(self):
+        template = (Path(installs.__file__).parent / "install/install.sh.in").read_text(encoding="utf-8")
+        start, end = template.rsplit("\n}\n", 1)
+        self.assertIn("\nmain() {\n", start)
+        for cut in range(len(end.rstrip()) + 1):
+            with self.subTest(cut=cut):
+                script = "main() {\n    echo ran\n}\n" + end.rstrip()[:cut]
+                done = subprocess.run(["sh", "-c", script, "sh", "--uninstall"], capture_output=True, text=True)
+                whole = cut == len(end.rstrip())
+                self.assertEqual("ran\n" if whole else "", done.stdout)
+
     def test_an_app_with_a_window(self):
         self.release("window")
         for part in self.text.count("\n") // 2, self.text.count("\n") - 1:

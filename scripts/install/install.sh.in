@@ -400,4 +400,5 @@ main() {
 #:end
 }
 
-main "$@"
+# In braces, so that a download cut in this line runs nothing either.
+{ main "$@"; }
