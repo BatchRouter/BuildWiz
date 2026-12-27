@@ -77,7 +77,7 @@ try {
             $installed = Start-Process -FilePath $testProgram -ArgumentList $quiet -Wait -PassThru
             if ($installed.ExitCode -ne 0) { throw "The setup ended with status $($installed.ExitCode)." }
         } else {
-            & (Join-Path $root 'install.ps1')
+            & $env:APP_INSTALL_PS1
         }
         foreach ($document in Get-ChildItem -LiteralPath $stage -File) {
             $copy = Join-Path $place $document.Name
@@ -96,19 +96,11 @@ try {
     if (-not $env:APP_HAS_INSTALL_TEST) {
         $testSums = ('0' * 64) + "  $setup"
         $refused = $false
-        try { & (Join-Path $root 'install.ps1') } catch { $refused = $_.Exception.Message -like '*damaged*' }
+        try { & $env:APP_INSTALL_PS1 } catch { $refused = $_.Exception.Message -like '*damaged*' }
         if (-not $refused) { throw 'install.ps1 accepted a damaged download.' }
     }
 
-    $app = Start-Process -FilePath (Join-Path $place $window) -PassThru
-    $handle = 0
-    for ($try = 0; $try -lt 60 -and $handle -eq 0 -and -not $app.HasExited; $try++) {
-        Start-Sleep -Milliseconds 500
-        $app.Refresh()
-        $handle = $app.MainWindowHandle
-    }
-    if ($handle -eq 0) { Write-Warning 'No window. A test computer without a graphics driver cannot show one.' }
-    if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
+    & (Join-Path $PSScriptRoot 'window.ps1') (Join-Path $place $window)
 
     $removed = Start-Process -FilePath (Join-Path $place 'unins000.exe') -ArgumentList $quiet -Wait -PassThru
     if ($removed.ExitCode -ne 0) { throw "The uninstaller ended with status $($removed.ExitCode)." }

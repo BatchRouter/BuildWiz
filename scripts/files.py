@@ -13,13 +13,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import app as setup
 import ewz
+import installs
 import mcpb
 
 
 
 def script(name, root=setup.ROOT):
-    """An install script of the app."""
-    return next(path for path in (root / name, root / "scripts" / name) if path.is_file())
+    """An install script of the app: its own one, or the one made from the templates."""
+    return installs.script(setup.settings(root), name, root)
 
 
 def problems(app, version, dist, root):

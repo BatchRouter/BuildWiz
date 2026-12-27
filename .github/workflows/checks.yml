@@ -23,10 +23,14 @@ jobs:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s scripts
       - run: shellcheck -S warning scripts/*.sh scripts/*/*.sh
+      - name: Write one install script of every shape
+        run: python3 -B scripts/test_installs.py --write "$RUNNER_TEMP/install-scripts"
+      - name: The made install scripts pass shellcheck
+        run: shellcheck -S warning "$RUNNER_TEMP"/install-scripts/*.sh
       - name: Every PowerShell script can be read
         shell: pwsh
         run: |
-          foreach ($script in Get-ChildItem scripts -Recurse -Filter *.ps1) {
+          foreach ($script in Get-ChildItem scripts, "$env:RUNNER_TEMP/install-scripts" -Recurse -Filter *.ps1) {
               $errors = $null
               [void][Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors)
               if ($errors) { throw "$($script.Name): $errors" }

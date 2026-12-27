@@ -9,6 +9,7 @@
     app.py check <system> <kind>   opens, installs and removes those files
     app.py all <system> <kind>     build, pack and check, for a Mac outside GitHub
     app.py finish                  the .ewz package and SHA256SUMS
+    app.py scripts <folder>        install.sh and install.ps1 in that folder, for the app's website
 
 Everything an app decides itself is in its packaging/app.toml. README.md lists the settings.
 """
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -50,7 +52,7 @@ SETTINGS = {
     "summary": (str, True), "description": (str, True), "systems": (list, False), "git-libraries": (list, False),
     "commands": (list, False), "window": (str, False), "archives": (str, False), "preview": (bool, False),
     "appimages": (str, False), "mcpb": (str, False), "leave-out": (list, False), "ewz-id": (str, False),
-    "checksums": (str, False), "aliases": (dict, False),
+    "checksums": (str, False), "release-key": (str, False), "aliases": (dict, False),
     "macos.app-in-archive": (bool, False), "macos.each-processor": (list, False),
     "linux.comment": (str, False), "linux.categories": (str, "linux"), "linux.section": (str, False),
     "linux.needs": (list, False), "linux.build": (list, False), "linux.commands": (list, False),
@@ -62,6 +64,10 @@ SETTINGS = {
     "test.desktop-command": (str, False), "test.install-restores": (list, False),
     "own.linux": (list, False), "own.macos": (list, False), "own.windows": (list, False), "own.universal": (list, False),
     "own.files": (list, False), "more-jobs": (bool, False), "website": (list, False),
+    "install.portable": (bool, False), "install.path": (bool, False), "install.menu-entry": (bool, False),
+    "install.macos": (str, False), "install.optional": (list, False), "install.oldest": (str, False),
+    "install.shortcut-minimized": (bool, False), "install.shortcut-in-home": (bool, False),
+    "install.after": (str, False), "install.after-failed": (str, False), "install.website": (bool, False),
 }
 
 
@@ -104,6 +110,8 @@ def settings(root=ROOT):
             raise ValueError(f"{key} must be a file name with {{target}} or {{system}} in it, and {{version}} when you want that")
     if not re.fullmatch(r"SHA256SUMS[A-Za-z0-9.]*", found.get("checksums", "SHA256SUMS")):
         raise ValueError("checksums must start with SHA256SUMS")
+    if not re.fullmatch(r"[0-9a-f]{64}", found.get("release-key", "0" * 64)):
+        raise ValueError("release-key must be the public key that sign.py new-key shows")
     if set(found.get("macos.each-processor", [])) - {".dmg", ".pkg"}:
         raise ValueError('macos.each-processor can have ".dmg" and ".pkg"')
     if found.get("linux.ubuntu", "22.04") not in ("22.04", "24.04"):
@@ -118,6 +126,19 @@ def settings(root=ROOT):
             raise ValueError(f"{key} must be the name of an .exe file")
     if found.get("test.desktop-command", window(found)).split()[0] not in programs(found):
         raise ValueError("test.desktop-command must start with one of the commands")
+    # The rest goes into install scripts, so only plain words and text can be in it.
+    if any(not re.fullmatch(r"[A-Za-z0-9._=-]+", word) for word in found.get("test.desktop-command", "").split()):
+        raise ValueError("test.desktop-command can only have plain words")
+    if found.get("install.macos", "dmg") not in ("dmg", "universal"):
+        raise ValueError('install.macos can be "dmg" or "universal"')
+    if set(found.get("install.optional", [])) - {*programs(found, "linux"), *programs(found, "windows"), *programs(found, "macos")}:
+        raise ValueError("install.optional can only name commands of the app")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", found.get("install.oldest", "1.0.0")):
+        raise ValueError("install.oldest must be a version like 1.2.3")
+    if not re.fullmatch(r"--[a-z0-9][a-z0-9-]*", found.get("install.after", "--step")):
+        raise ValueError("install.after must be one option, such as --get-helper")
+    if not re.fullmatch(r"[A-Za-z0-9 .,:;!?()-]+", found.get("install.after-failed", "Text.")):
+        raise ValueError("install.after-failed can only have letters, digits, spaces and . , : ; ! ? ( ) -")
     return found
 
 
@@ -193,6 +214,8 @@ def version(root=ROOT):
 
 def environment(app, number):
     """What the scripts for each system read."""
+    import installs  # It reads this module, so it comes in late.
+
     slug, kind = app["name"].lower(), here()
     return {
         "BUILDWIZ": str(HERE), "APP_ROOT": str(ROOT), "APP_NAME": app["name"], "APP_SLUG": slug, "APP_VERSION": number,
@@ -217,10 +240,12 @@ def environment(app, number):
         "APP_AFTER_INSTALL_TEXT": app.get("windows.after-install-text", ""),
         "APP_INSTALLER_USES_NETWORK": "1" if app.get("test.installer-uses-network") else "",
         "APP_HAS_INSTALL_TEST": "1" if app.get("test.install") or app.get("test.desktop-command") else "",
+        # The install scripts that are checked: the app's own, or the ones made from the templates.
+        **{f"APP_INSTALL_{name.split('.')[1].upper()}": str(installs.script(app, name, ROOT)) for name in scripts(app)},
         "MACOSX_DEPLOYMENT_TARGET": "11.0", "RUSTUP_TOOLCHAIN": RUST, "CARGO_TERM_COLOR": "always",
         "PYTHONDONTWRITEBYTECODE": "1",
-        # The program then needs no separate Visual C++ runtime.
-        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" and not own(app) else {}),
+        # The programs then bring the Visual C++ runtime along.
+        **({"RUSTFLAGS": "-C target-feature=+crt-static"} if platform.system() == "Windows" else {}),
     }
 
 
@@ -369,7 +394,7 @@ def plan(app):
         "test": json.dumps(tests["linux"] + tests["windows"]), "build": json.dumps(builds["linux"] + builds["windows"]),
         "mac-test": json.dumps(tests["macos"]), "mac-build": json.dumps(builds["macos"]),
         "universal": json.dumps(universal(app)), "tree": tree, "passed": passed,
-        "preview": preview,
+        "preview": preview, "signed": json.dumps("release-key" in app),
     }
     return "".join(f"{key}={value}\n" for key, value in outputs.items())
 
@@ -431,6 +456,19 @@ def pack(app, system, kind):
         bash(f"{system}/package.sh", number, kind, built(system, kind), "target/documents", "dist")
 
 
+def need_runtime(folder):
+    """The Windows programs that need the Visual C++ runtime. A fresh Windows does not have it, so they would not start."""
+    def programs():
+        for path in sorted(Path(folder).iterdir()):
+            if path.suffix == ".zip":
+                with zipfile.ZipFile(path) as archive:
+                    yield from ((f"{path.name}/{name}", archive.read(name)) for name in archive.namelist())
+            elif path.is_file():
+                yield path.name, path.read_bytes()
+    return [name for name, data in programs()
+            if name.lower().endswith((".exe", ".dll")) and re.search(rb"vcruntime140|msvcp140", data, re.IGNORECASE)]
+
+
 def check(app, system, kind):
     if own(app):
         if missing := [name for name in files_of(app, f"{system}-{kind}") if not Path("dist", name).is_file()]:
@@ -439,6 +477,8 @@ def check(app, system, kind):
         powershell("windows/test.ps1", "-Architecture", kind, "-Files", "dist")
     else:
         bash(f"{system}/test.sh", os.environ["APP_VERSION"], kind, "dist")
+    if system == "windows" and (found := need_runtime("dist")):
+        raise ValueError(f"A fresh Windows cannot start these, they need the Visual C++ runtime: {', '.join(found)}")
     name = f"{system}-{kind}"
     own_commands(app.get("test.files", []), timeout=600, system=name)
     if kind != "universal":
@@ -455,6 +495,12 @@ def main():
         app = settings()
         if command == "plan" and not rest:
             sys.stdout.write(plan(app))
+            return
+        if command == "scripts" and len(rest) == 1:
+            import installs
+
+            for path in installs.write_all(app, Path(rest[0]), ROOT):
+                print(path)
             return
         if command == "downloads" and rest in ([], ["latest"]):
             subprocess.run([sys.executable, "-B", HERE / "downloads.py", *rest], check=True)

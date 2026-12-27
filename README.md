@@ -1,6 +1,6 @@
 # BuildWiz
 
-BuildWiz tests a Rust desktop app and builds every file people download, for Windows, Linux and macOS. It installs, opens and removes each package before a release goes out. The build runs on GitHub, and your app needs two small files for it.
+BuildWiz tests a Rust desktop app and builds every file people download, for Windows, Linux and macOS. It installs, opens and removes each package before a release goes out. The build runs on GitHub, and your app needs two small files for it. It also [publishes an app's website](#websites).
 
 | System | Files |
 | --- | --- |
@@ -13,6 +13,8 @@ BuildWiz tests a Rust desktop app and builds every file people download, for Win
 An app gets all of them, and can [leave some out](#settings).
 
 The names follow `<name>-<system>-<kind>`, such as `sortwiz-linux-x64.deb`. The archives can have [names of their own](#an-app-with-commands). [ExeWiz](https://github.com/BatchRouter/ExeWiz) makes the `.ewz`, one file that installs the app on all of these systems. The programs are not signed by Apple or Microsoft.
+
+BuildWiz also [makes the two install scripts](#install-scripts) from the app's settings.
 
 The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
 
@@ -45,16 +47,16 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.5.0
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.7.0
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
    ```
-3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `install.sh`, `install.ps1`, `LICENSE` and `NOTICE` in the main folder. The install scripts can also be in `scripts/`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
+3. Put `<name>.svg`, `<name>.icns` and `<name>.ico` in `assets/`, and `LICENSE` and `NOTICE` in the main folder. BuildWiz makes `install.sh` and `install.ps1`. `Cargo.toml` needs `license` and the address of the GitHub `repository`.
 4. Link every file in `README.md` and in `docs/releases/<version>.md`. `python3 ../BuildWiz/scripts/app.py downloads` in the app's checkout prints a table with all of them, and `downloads latest` prints it with links to the newest release. The build names each link that is missing.
 5. If the build finds a crate without a license text, add the text and its revision to `packaging/third-party/sources.json` in the app. When several apps use the crate, add it to [third-party](scripts/third-party) here.
 
-`<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. The program is called `<name>` in small letters.
+`<name> --version` has to print `<name> <version>`, and the window's title has to be the app's name. It has to open on GitHub's Windows computers, which have no graphics driver, so OpenGL alone is not enough there. The program is called `<name>` in small letters.
 
 To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` has to be the same.
 
@@ -73,6 +75,7 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `appimages`, `ewz-id`, `checksums`, `[aliases]`, `linux.replaces`, `macos.app-in-archive`, `macos.each-processor`, `windows.archives`, `windows.registry-key`, `windows.shortcut-id` | For an app that was [published before](#an-app-that-was-published-before). |
 | `website` | Folders and files of the app's website, such as `["site"]`. A change in them alone [needs no new build](#when-it-builds). |
 | `leave-out` | Formats this app does not publish, by the end of their names: `[".pkg", ".rpm"]`. |
+| `release-key` | The public key of an app with [signed releases](#signed-releases). |
 | `more-jobs` | `true` for an app that checks the files in [more jobs of its own](#more-jobs-of-your-own) before a release. |
 | `[own]` | For [an app with packaging of its own](#an-app-with-packaging-of-its-own). |
 | `mcpb` | For [an MCP server](#an-mcp-server). |
@@ -93,10 +96,36 @@ To release, put a tag such as `v1.2.0` on `main`. The version in `Cargo.toml` ha
 | `test.install` | More commands to run on all six systems, after the packages are checked. They replace the check of `install.sh` and `install.ps1` here. `{archive}` and `{target}` stand for the archive and its Rust target. |
 | `test.desktop-command`, `test.install-restores` | For [an app with commands](#an-app-with-commands). |
 | `test.installer-uses-network` | `true` when `install.sh` downloads more than the app itself. |
+| `install.*` | For [the install scripts](#install-scripts). |
 
 An app can have `packaging/check-install.sh`, which gets the installed program and its home folder, and `packaging/check-install.ps1` to check more after an install. Files in `packaging/linux/share` go to `/usr/share`, and to `share` in the Linux archive together with the menu entry and the icon. A menu entry there replaces the one that is made from the settings. `packaging/windows/setup.iss` adds sections to the setup.
 
-On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+On Linux, `bash "$BUILDWIZ/linux/window.sh" "^Name$" <program>` checks that a program opens its window, and on Windows `pwsh "$BUILDWIZ/windows/window.ps1" <program>` does. The comments at the top of [test-install.sh](scripts/test-install.sh) and [test.ps1](scripts/windows/test.ps1) say what they get.
+
+### Install scripts
+
+BuildWiz makes `install.sh` and `install.ps1` from [one template each](scripts/install) and the app's `packaging/app.toml`, and adds them to each release. An app keeps none of its own. Without more settings:
+
+- An app with `test.desktop-command` gets scripts that take a version tag, as in `sh install.sh v1.2.0`. They put the commands in `~/.local/bin` or `%LOCALAPPDATA%\<Name>`. On Windows they also make a Start menu entry.
+- Every other app gets scripts that take the newest release, or `--version` (`-Version` on Windows). On Windows they run the setup program, and `-Interactive` shows its windows.
+
+The scripts download over HTTPS, check the SHA-256 checksum before they unpack or run anything, and never replace another program with the same name. These settings are for what differs:
+
+| Setting | Meaning |
+| --- | --- |
+| `install.portable` | `true` unpacks the archives: the commands into `~/.local/bin`, and on Windows the `.zip` into `%LOCALAPPDATA%\Programs\<Name>`, which goes on the `PATH`. |
+| `install.path` | `true` adds the folder to the user's `PATH` on Windows. |
+| `install.menu-entry` | `true` makes a Linux app menu entry, for scripts that take a version tag. |
+| `install.macos` | `"dmg"` installs from the `.dmg`. `"universal"` takes `<name>-macos-universal.tar.gz`, for a portable app. |
+| `install.optional` | Commands that older releases do not have. |
+| `install.oldest` | The oldest version the scripts can install, as in `"0.3.0"`. |
+| `install.shortcut-minimized`, `install.shortcut-in-home` | The Start menu entry opens the terminal window minimized, or starts in the home folder. |
+| `install.website` | `true` when the [website](#websites) serves the install scripts. |
+| `install.after`, `install.after-failed` | An option the app is started with after the install, as in `"--get-helper"`, and what to say when that fails. |
+
+An app whose install does more than this keeps its own `install.sh` or `install.ps1` in the main folder or in `scripts/`, and that one is used. There is no `install.sh` template for an app with `[aliases]`.
+
+`python3 ../BuildWiz/scripts/app.py scripts <folder>` in the app's checkout writes both scripts into a folder, for a website or to read them. A build puts them in `target/install-scripts`, and `APP_INSTALL_SH` and `APP_INSTALL_PS1` name them for the app's own checks.
 
 ### An app with commands
 
@@ -115,7 +144,7 @@ install = ["cargo test --locked --release --target {target}"]
 - `commands` names the programs besides `<name>`. Each is a `[[bin]]` in `Cargo.toml`, and prints its own name or `<name>` with the version for `--version`. The DEB and RPM put them in `/usr/bin`, the Windows setup and the macOS `.pkg` put their folder on the `PATH`, and the AppImage runs them by name.
 - `window` names the program that the app menu starts, when that is not `<name>`. A program of its own can use `windows_subsystem = "windows"`, so Windows opens no terminal behind the window.
 - `archives` names the `.tar.gz` and `.zip`. `{target}` is the Rust target, such as `x86_64-apple-darwin`, and `{system}` the name here, such as `macos-intel`.
-- `test.desktop-command` is the command that opens the window. Set it when `install.sh` and `install.ps1` take a version tag and put the commands in place without a menu entry. [check_commands.py](scripts/check_commands.py) then checks the archive and those scripts.
+- `test.desktop-command` is the command that opens the window. With it, `install.sh` and `install.ps1` take a version tag and put the commands in place. [check_commands.py](scripts/check_commands.py) then checks the archive and those scripts.
 - `test.install` can run the tests again with the released programs, on every system.
 - `test.install-restores` names the systems, `linux`, `macos` or `windows`, where the install script puts every command back when it could not replace one of them.
 
@@ -160,6 +189,7 @@ files = ["example-macos-universal.tar.gz"]
 - The files belong in `dist`, under the names that this setup gives them. `files` names those that only your app has, and `leave-out` takes away formats you do not make. A build fails when a file is missing.
 - `test.linux`, `test.windows` and `test.macos` run in a job of their own, once for each kind. Without them there is no such job. Format and Clippy checks are up to you.
 - `commands` names every program except the one in `window`.
+- Windows programs have to bring the Visual C++ runtime along, because a fresh Windows does not have it. The build sets the Rust flag for that and fails when a program still needs the runtime. A script that sets `RUSTFLAGS` itself has to keep `-C target-feature=+crt-static`.
 - The scripts can use the ones here, such as `"$BUILDWIZ/linux/appimage.sh"`, `"$BUILDWIZ/macos/installer.sh"` and `"$BUILDWIZ/windows/install-compiler.ps1"`. The pinned Rust and the usual Ubuntu packages are installed already.
 
 The `.ewz` is made from your archives, so with `commands` they hold the programs side by side, or on macOS the `.app` when `macos.app-in-archive` is `true`. A system whose archive you leave out and do not make is not in the `.ewz`.
@@ -188,12 +218,68 @@ People, install scripts and other tools know the names of files that are out alr
 
 With `preview = true` a release is marked as a prerelease on GitHub and never becomes the newest one. Links to `releases/latest` keep pointing at the last real release, and so do the updates of the AppImage. Take the line out for the first real release.
 
+### Signed releases
+
+An app that updates itself should only take a release that comes from you. A signed release has one more file, `RELEASE.sig`. It is an Ed25519 signature in hex over a line with the app's name and the version, such as `Example 1.2.0`, and then `SHA256SUMS` as it is published. The app checks it with the public key that it holds.
+
+1. Run this once in the app's checkout. You need to be an administrator of the repository, with [gh](https://cli.github.com) signed in:
+
+   ```sh
+   python ../BuildWiz/scripts/sign.py new-key <file for the backup>
+   ```
+
+   It makes the key and stores it on GitHub as `RELEASE_KEY` in the environment `release`, which opens for version tags alone. Move the backup to a safe place away from the computer. Copies people have installed only know this key, so a lost one means that they stop updating.
+2. Put the line it shows, `release-key = "..."`, in `packaging/app.toml`, above the first `[table]`, and the same key in the app.
+3. Add `secrets: inherit` to the job that calls `app.yml`. Without it GitHub does not hand the key over.
+
+A release stops before anything is published when the key is missing or is not the one in `release-key`. Limit who can make version tags in the repository's rules, because a tag is what signs.
+
+## Websites
+
+[pages.yml](.github/workflows/pages.yml) builds, checks and publishes an app's website. The app keeps its own pages and this `.github/workflows/pages.yml`:
+
+```yaml
+name: Website
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  website:
+    uses: BatchRouter/BuildWiz/.github/workflows/pages.yml@<full commit SHA> # v1.8.0
+    permissions:
+      contents: read
+      pages: write # Only main publishes.
+      id-token: write
+```
+
+An app whose website serves the [install scripts](#install-scripts) says so in `packaging/app.toml`:
+
+```toml
+[install]
+website = true
+```
+
+`install.sh` and `install.ps1` are then in the website's main folder: the app's own ones, or the ones that BuildWiz makes. They need no `files` input.
+
+The shared styles, header, footer, font, mark and analytics control come from [DesignWiz](https://github.com/BatchRouter/DesignWiz/tree/main/website), at the commit that `pages.yml` names. Its guide tells how a page names where they go, and how to [see a website from a checkout](https://github.com/BatchRouter/DesignWiz/tree/main/website#see-a-page-from-a-checkout). The website's folder and header button are in DesignWiz's `website/projects.json`, so a new app is added there first.
+
+| Input | Meaning |
+| --- | --- |
+| `files` | Files of the app to serve from the website's main folder, such as install scripts. Shell and PowerShell scripts are checked first. Left out when there are none. |
+| `check` | A `.py`, `.sh` or `.js` script of the app for what only its website needs. It runs in the checkout and gets the built website in `SITE`, which it may change. When `PUBLISH` is `true`, `GH_TOKEN` can read the repository. To keep the website from being published for now, it writes to the file `HOLD`. |
+
+Every run checks the whole website: each local link, image and `#anchor` leads somewhere, no id is used twice, the front page names its public address, `sitemap.xml` lists it, a `robots.txt` names the sitemap, `assets/social-card.png` is 1200 by 630 pixels when there is one, the shared files are there and every script can be read. A pull request never publishes. To publish only by hand, leave out `push`.
+
 ## Raise the version
 
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.5.0
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.7.0
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -201,8 +287,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.6.0 -m "Say what changed" <commit on main>
-git push origin v1.6.0
+git tag -a v1.8.0 -m "Say what changed" <commit on main>
+git push origin v1.8.0
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
@@ -267,7 +353,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.5.0
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.7.0
    permissions:
      contents: write
      packages: read
