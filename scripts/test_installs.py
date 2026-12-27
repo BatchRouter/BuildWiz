@@ -179,7 +179,7 @@ class ShellTest(Test):
         else:
             entries |= {"LICENSE": "license", "THIRD-PARTY-NOTICES.txt": "notices"}
         if not mac:
-            entries["com.example.TestWiz.desktop"] = "[Desktop Entry]\nType=Application\nExec=testwiz\n"
+            entries["com.example.TestWiz.desktop"] = "[Desktop Entry]\nName=TestWiz\nType=Application\nExec=testwiz\n"
             entries["com.example.TestWiz.svg"] = "<svg/>"
         if shape == "portable" and mac:
             name = "testwiz-macos-universal.tar.gz"
@@ -226,6 +226,20 @@ class ShellTest(Test):
                 done = subprocess.run(["sh", "-c", script, "sh", "--uninstall"], capture_output=True, text=True)
                 whole = cut == len(end.rstrip())
                 self.assertEqual("ran\n" if whole else "", done.stdout)
+
+    @unittest.skipUnless(sys.platform == "linux" and os.uname().machine == "x86_64"
+                         and shutil.which("desktop-file-validate"), "requires the Linux x64 package tools")
+    def test_package_check_finds_the_newest_preview_offline(self):
+        self.release("preview")
+        check = Path(installs.__file__).parent / "test-install.sh"
+        (self.web / "SHA256SUMS").unlink()
+        environment = dict(os.environ, APP_REPOSITORY=REPOSITORY, APP_CHECKSUMS="SHA256SUMS",
+                           APP_INSTALLER_USES_NETWORK="", APP_INSTALL_SH=str(self.script),
+                           APP_ROOT=str(self.root), APP_SLUG="testwiz", APP_ID="com.example.TestWiz")
+        run = subprocess.run(["bash", check, "1.2.3", self.web], env=environment, timeout=60,
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("install.sh passed.", run.stdout)
 
     def test_an_app_with_a_window(self):
         self.release("window")
