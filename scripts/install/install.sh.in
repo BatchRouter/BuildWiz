@@ -1,0 +1,404 @@
+#!/bin/sh
+# Installs @@name@@ for this account on Linux or macOS. It needs no administrator.
+#:if tag
+#   sh install.sh vX.Y.Z
+# from @@repository@@/releases/download/vX.Y.Z/install.sh
+#:else
+#   curl -fsSL @@repository@@/releases/latest/download/install.sh | sh
+#   sh install.sh [--version vX.Y.Z]
+#:end
+# The download is checked against the release's list of SHA-256 checksums before it is opened.
+# BuildWiz makes this file from the app's packaging/app.toml: https://github.com/BatchRouter/BuildWiz
+set -eu
+
+# The shell reads all of this before it runs a line, so half a download does nothing.
+main() {
+    app=@@app@@
+    slug=@@slug@@
+    releases=@@releases@@
+    checksums=@@checksums@@
+
+    fail() {
+        printf '%s install: %s\n' "$app" "$*" >&2
+        exit 1
+    }
+    is_version() {
+        case "$1" in *[!v0-9.]*) return 1 ;; esac
+        printf '%s\n' "$1" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'
+    }
+    download_from() {
+        curl --disable --proto '=https' --proto-redir '=https' --retry 3 -fLsS --output "$scratch/$1" "$2" ||
+            fail "Could not download $1."
+    }
+
+#:if tag
+    usage='Usage: sh install.sh vMAJOR.MINOR.PATCH'
+    if [ "$#" -ne 1 ] || ! is_version "$1"; then
+        printf '%s\n' "$usage" >&2
+        exit 2
+    fi
+    tag=$1
+#:else
+    usage='Usage: sh install.sh [--version vX.Y.Z]'
+    tag=
+    case "$#:${1:-}" in
+        0:) ;;
+        1:--help) printf '%s\n' "$usage"; exit 0 ;;
+        2:--version)
+            is_version "$2" || fail 'Write the version like v1.2.3.'
+            tag=$2
+            ;;
+        *) fail "$usage" ;;
+    esac
+#:end
+#:if oldest
+    if printf '%s\n' "${tag#v}" | awk -F. -v oldest=@@oldest@@ '{
+        split(oldest, first, ".")
+        for (i = 1; i <= 3; i++) if ($i + 0 != first[i] + 0) exit $i + 0 > first[i] + 0
+        exit 1
+    }'; then
+        fail "This installer needs $app @@oldest_text@@ or later."
+    fi
+#:end
+
+#:if tag
+    version=${tag#v}
+#:end
+    system=$(uname -s)
+    machine=$(uname -m)
+#:if rosetta
+    # A shell under Rosetta says Intel on an Apple silicon Mac.
+    if [ "$system:$machine" = Darwin:x86_64 ] && [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+        machine=arm64
+    fi
+#:end
+    case "$system:$machine" in
+@@platforms@@
+        *) fail "There is no $app for this system and processor." ;;
+    esac
+
+#:if tag
+    bin=${XDG_BIN_HOME:-${HOME:?Set HOME or XDG_BIN_HOME}/.local/bin}
+#:if bundle
+    if [ "$system" = Darwin ]; then
+        case "${HOME:-}" in /*) ;; *) fail 'HOME must be the full path of your home folder.' ;; esac
+    fi
+#:end
+#:else
+    case "${HOME:-}" in /*) ;; *) fail 'HOME must be the full path of your home folder.' ;; esac
+    bin=$HOME/.local/bin
+#:end
+    case "$bin" in /*) ;; *) fail 'The installation folder must be a full path.' ;; esac
+    case "$bin${HOME:-}" in *[[:cntrl:]]*) fail 'The installation folder has a character that cannot be used.' ;; esac
+
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/$slug-install.XXXXXXXX")
+    work=
+    updated=
+    lock=
+#:if bundle
+    stage=
+    destination=
+#:end
+#:if dmg
+    mounted=
+#:end
+    # Runs at every end, also after an error: puts the earlier version back and removes what was made.
+    cleanup() {
+        status=$?
+        trap - 0
+        set +e
+        keep=
+        for name in $updated; do
+            if [ -e "$work/$name.old" ] || [ -L "$work/$name.old" ]; then
+                mv -f "$work/$name.old" "$bin/$name" || keep=1
+            else
+                rm -f "$bin/$name" || keep=1
+            fi
+        done
+        if [ -n "$work" ]; then
+            if [ -n "$keep" ]; then
+                printf 'Could not put the earlier version back. Its files are in %s.\n' "$work" >&2
+            else
+                rm -rf -- "$work"
+            fi
+        fi
+#:if bundle
+        if [ -n "$stage" ]; then
+            if [ -e "$stage/previous" ] && [ ! -e "$destination" ] && ! mv "$stage/previous" "$destination"; then
+                printf 'The earlier app is still at %s/previous.\n' "$stage" >&2
+            else
+                rm -rf -- "$stage"
+            fi
+        fi
+#:end
+        if [ -n "$lock" ]; then rmdir "$lock"; fi
+#:if dmg
+        if [ -n "$mounted" ] && ! hdiutil detach "$mounted" -quiet; then
+            printf 'The disk image is still mounted at %s.\n' "$mounted" >&2
+        else
+            rm -rf -- "$scratch"
+        fi
+#:else
+        rm -rf -- "$scratch"
+#:end
+        exit "$status"
+    }
+    trap cleanup 0
+    trap 'exit 1' HUP INT TERM
+
+#:if preview
+    # GitHub never calls a preview the latest release, so ask for the newest one.
+    if [ -z "$tag" ]; then
+        download_from newest @@api@@
+        tag=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$scratch/newest" | head -n 1)
+        is_version "$tag" || fail 'Could not find the newest release.'
+    fi
+#:end
+    if [ -n "$tag" ]; then source=$releases/download/$tag; else source=$releases/latest/download; fi
+
+    download_from "$checksums" "$source/$checksums"
+    expected=$(awk -v file="$file" '$2 == file || $2 == "*" file { print $1 }' "$scratch/$checksums")
+    case "$expected" in *[!0-9a-fA-F]*) expected= ;; esac
+    [ "${#expected}" -eq 64 ] || fail "Invalid or missing checksum for $file."
+    download_from "$file" "$source/$file"
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual=$(sha256sum < "$scratch/$file")
+    elif command -v shasum >/dev/null 2>&1; then
+        actual=$(shasum -a 256 < "$scratch/$file")
+    else
+        fail 'Install sha256sum or shasum to check the download.'
+    fi
+    if [ "$(printf '%s' "$expected" | tr 'A-F' 'a-f')" != "${actual%% *}" ]; then
+        fail "Checksum mismatch for $file. The download is damaged, nothing was installed."
+    fi
+
+    kit=$scratch/kit
+    mkdir "$kit"
+#:if dmg
+    if [ "$system" = Darwin ]; then
+        hdiutil attach -nobrowse -readonly -mountpoint "$kit" "$scratch/$file" >/dev/null
+        mounted=$kit
+    else
+        tar -xzf "$scratch/$file" -C "$kit"
+    fi
+#:else
+    tar -xzf "$scratch/$file" -C "$kit"
+#:end
+
+    # The commands to put in $bin, and where the package has them.
+    commands=@@commands@@
+    from=$kit
+#:if mac_commands
+    if [ "$system" = Darwin ]; then commands=@@mac_commands@@; fi
+#:end
+#:if bundle
+    bundle=$app.app
+    if [ "$system" = Darwin ]; then
+        if [ ! -d "$kit/$bundle" ] || [ -L "$kit/$bundle" ]; then fail "The package has no $bundle."; fi
+        from=$kit/$bundle/Contents/MacOS
+    fi
+#:end
+    present=
+    for name in $commands; do
+        if [ -f "$from/$name" ] && [ ! -L "$from/$name" ]; then
+            present="$present $name"
+        else
+#:if optional
+            # Older releases do not have all of these.
+            optional=@@optional@@
+            case " $optional " in *" $name "*) ;; *) fail "The package has no $name." ;; esac
+#:else
+            fail "The package has no $name."
+#:end
+        fi
+    done
+#:if menu
+    if [ "$system" = Linux ]; then
+        id=@@id@@
+        desktop=$kit/share/applications/$id.desktop
+        [ -f "$desktop" ] || desktop=$kit/$id.desktop
+        icon=$kit/share/icons/hicolor/scalable/apps/$id.svg
+        [ -f "$icon" ] || icon=$kit/$id.svg
+        for needed in "$desktop" "$icon"; do
+            if [ ! -f "$needed" ] || [ -L "$needed" ]; then fail "The package has no ${needed##*/}."; fi
+        done
+#:if documents
+        for document in LICENSE THIRD-PARTY-NOTICES.txt; do
+            [ -f "$kit/$document" ] || fail "The package has no $document."
+        done
+#:end
+    fi
+#:end
+#:if tag
+    for name in $present; do
+        says=$("$from/$name" --version)
+        if [ "$says" != "$name $version" ] && [ "$says" != "$slug $version" ]; then
+            fail "The downloaded $name did not report $name $version."
+        fi
+    done
+#:end
+
+#:if bundle
+    if [ "$system" = Darwin ]; then
+        id=@@id@@
+        destination=$HOME/Applications/$bundle
+    fi
+#:end
+    # Never replace an unrelated program that happens to have the same name.
+    for name in $present; do
+        if [ -L "$bin/$name" ]; then
+            link=$(readlink "$bin/$name")
+#:if bundle
+            if [ "$system" = Darwin ] && [ "$link" = "$destination/Contents/MacOS/$name" ]; then continue; fi
+#:end
+            # Older releases linked a second name to the first one beside it, which is checked by itself.
+            for other in $present; do
+                if [ "$link" = "$other" ] && [ "$link" != "$name" ]; then continue 2; fi
+            done
+            fail "An unrelated command already exists at $bin/$name."
+        elif [ -e "$bin/$name" ]; then
+            if [ ! -f "$bin/$name" ] || ! "$bin/$name" --version 2>/dev/null | grep -Eq @@ours@@; then
+                fail "An unrelated program already exists at $bin/$name."
+            fi
+        fi
+    done
+
+    lock_in() {
+        mkdir -p "$1"
+        mkdir "$1/.$slug-install.lock" ||
+            fail "Another install is running. If none is, remove $1/.$slug-install.lock and try again."
+        lock=$1/.$slug-install.lock
+    }
+#:if bundle
+    if [ "$system" = Darwin ]; then
+        lock_in "$HOME/Applications"
+        if [ -e "$destination" ] || [ -L "$destination" ]; then
+            if [ ! -d "$destination" ] || [ -L "$destination" ] ||
+                [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$destination/Contents/Info.plist" 2>/dev/null || true)" != "$id" ]; then
+                fail "An unrelated application already exists at $destination."
+            fi
+        fi
+        # On the same disk first, so that the last step cannot stop halfway.
+        stage=$(mktemp -d "$HOME/Applications/.$slug.XXXXXXXX")
+        ditto "$kit/$bundle" "$stage/$bundle"
+        codesign --verify --deep --strict "$stage/$bundle"
+    fi
+#:end
+
+    # Make every new file next to the old one first, and keep a copy of the old one.
+    if [ -n "$present" ]; then
+        mkdir -p "$bin"
+        [ -n "$lock" ] || lock_in "$bin"
+        work=$(mktemp -d "$bin/.$slug.XXXXXXXX")
+    fi
+    for name in $present; do
+#:if bundle
+        if [ "$system" = Darwin ]; then
+            ln -s "$destination/Contents/MacOS/$name" "$work/$name"
+        else
+            cp "$from/$name" "$work/$name"
+            chmod 755 "$work/$name"
+        fi
+#:else
+        cp "$from/$name" "$work/$name"
+        chmod 755 "$work/$name"
+#:end
+        if [ -e "$bin/$name" ] || [ -L "$bin/$name" ]; then cp -pP "$bin/$name" "$work/$name.old"; fi
+    done
+#:if bundle
+    if [ "$system" = Darwin ]; then
+        if [ -e "$destination" ]; then mv "$destination" "$stage/previous"; fi
+        mv "$stage/$bundle" "$destination" || fail "Could not move $bundle into $HOME/Applications."
+    fi
+#:end
+#:if menu
+    if [ "$system" = Linux ]; then
+#:if tag
+        data=${XDG_DATA_HOME:-}
+        case "$data" in /*) ;; *) data=${HOME:?Set HOME or XDG_DATA_HOME}/.local/share ;; esac
+#:else
+        data=${XDG_DATA_HOME:-}
+        case "$data" in /*) ;; *) data=$HOME/.local/share ;; esac
+#:end
+        mkdir -p "$data/applications" "$data/icons/hicolor/scalable/apps"
+        cp "$icon" "$data/icons/hicolor/scalable/apps/$id.svg"
+        chmod 644 "$data/icons/hicolor/scalable/apps/$id.svg"
+        # The menu does not always search ~/.local/bin, so the entry has the full
+        # path. Its value is read twice, so special characters are escaped twice.
+        escaped=$(printf '%s' "$bin/@@menu_program@@" | sed -e 's/[\\"$`]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g')
+        EXEC="\"$escaped\"@@menu_words@@" awk '/^Exec=/ { print "Exec=" ENVIRON["EXEC"]; next } { print }' \
+            "$desktop" > "$scratch/launcher.desktop"
+        cp "$scratch/launcher.desktop" "$data/applications/$id.desktop"
+        chmod 644 "$data/applications/$id.desktop"
+#:if documents
+        mkdir -p "$data/doc/$slug"
+        for document in LICENSE NOTICE README.md THIRD-PARTY-NOTICES.txt RUST-COPYRIGHT.html COPYRIGHT-library.html; do
+            if [ -f "$kit/$document" ]; then
+                cp "$kit/$document" "$data/doc/$slug/$document"
+                chmod 644 "$data/doc/$slug/$document"
+            fi
+        done
+#:end
+    fi
+#:end
+
+    # Now the new commands take the place of the old ones. An error here puts the old ones back.
+    for name in $present; do
+        updated="$updated $name"
+        mv -f "$work/$name" "$bin/$name"
+    done
+    updated=
+#:if portable
+    doc=$HOME/.local/share/doc/$slug
+    mkdir -p "$doc"
+    for document in LICENSE LICENSE-APACHE LICENSE-MIT NOTICE THIRD-PARTY-NOTICES.txt; do
+        if [ -f "$kit/$document" ]; then
+            cp "$kit/$document" "$doc/$document"
+            chmod 644 "$doc/$document"
+        fi
+    done
+    if [ -d "$kit/notices" ]; then
+        mkdir -p "$doc/notices"
+        cp "$kit"/notices/*.txt "$doc/notices/"
+        chmod 644 "$doc"/notices/*.txt
+    fi
+#:end
+#:if menu
+    if [ "$system" = Linux ]; then update-desktop-database "$data/applications" >/dev/null 2>&1 || true; fi
+#:end
+
+#:if tag
+#:if bundle
+    if [ "$system" = Darwin ]; then printf 'Installed %s\n' "$destination"; fi
+#:end
+    for name in $present; do printf 'Installed %s\n' "$bin/$name"; done
+#:end
+#:if portable
+    for name in $present; do printf 'Installed %s\n' "$bin/$name"; done
+    case ":$PATH:" in
+        *":$bin:"*) ;;
+        *) printf 'Add %s to PATH to run them by name.\n' "$bin" ;;
+    esac
+#:end
+#:if documents
+    program=$bin/@@window@@
+#:if bundle
+    if [ "$system" = Darwin ]; then program=$destination/Contents/MacOS/@@window@@; fi
+#:end
+    printf '%s %s is installed. You find it in your apps.\n' "$app" "$("$program" --version | cut -d ' ' -f 2)"
+#:if short
+    for name in @@short@@; do
+        if [ -e "$bin/$name" ]; then
+            printf 'Run "%s/%s" --help, or add "%s" to PATH.\n' "$bin" "$name" "$bin"
+            break
+        fi
+    done
+#:end
+#:if after
+    "$program" @@after@@ || printf '%s\n' @@after_failed@@
+#:end
+#:end
+}
+
+# In braces, so that a download cut in this line runs nothing either.
+{ main "$@"; }

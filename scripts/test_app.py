@@ -69,6 +69,7 @@ class AppTest(unittest.TestCase):
             SETTINGS + '[aliases]\ntestwiz = "testwiz"\n': "aliases needs .* testwiz",
             SETTINGS + '[aliases]\n"a b" = "testwiz"\n': "not a program name",
             'checksums = "sums.txt"\n' + SETTINGS: "must start with SHA256SUMS",
+            'release-key = "BEGIN PRIVATE KEY"\n' + SETTINGS: "release-key must be the public key",
             SETTINGS + '[macos]\neach-processor = [".zip"]\n': "each-processor can have",
             SETTINGS + '[test]\nalso = ["bsd"]\n': "test.also can have",
             SETTINGS + '\n[test]\ndesktop-command = "tw desktop"\n': "one of the commands",
@@ -376,8 +377,8 @@ class AppTest(unittest.TestCase):
         self.write('website = ["sites"]\n' + SETTINGS)
         with self.assertRaisesRegex(ValueError, "no file of its own"):
             app.source(app.settings(self.root))
-        for wrong in "/site", "../site", ".github", ".", "packaging/linux":
-            self.write(f'website = ["{wrong}"]\n' + SETTINGS)
+        for wrong in "/site", "../site", ".github", ".", "packaging/linux", "C:/site", "C:site", ".git", "PACKAGING/files", r"\site", r"..\site", 42:
+            self.write(f'website = {json.dumps([wrong])}\n' + SETTINGS)
             with self.assertRaisesRegex(ValueError, "website can only"):
                 app.settings(self.root)
 
@@ -418,10 +419,19 @@ class AppTest(unittest.TestCase):
             app.check(found, "macos", "intel")
         self.assertEqual(ran, [("macos.py", "macos-intel", "x86_64-apple-darwin", "1.2.3"), ("universal.py", "{system}", "{target}", "1.2.3")])
 
+    def test_windows_programs_bring_their_runtime(self):
+        with zipfile.ZipFile(self.root / "a.zip", "w") as archive:
+            archive.writestr("app/good.exe", b"MZ KERNEL32.dll")
+            archive.writestr("app/README.md", b"Needs no vcruntime140.dll")
+            archive.writestr("app/bad.dll", b"MZ VCRUNTIME140_1.dll")
+        (self.root / "b-setup.exe").write_bytes(b"MZ MSVCP140.dll")
+        self.assertEqual(app.need_runtime(self.root), ["a.zip/app/bad.dll", "b-setup.exe"])
+
     def test_a_tag_waits_for_the_jobs_of_the_app_itself(self):
         self.write("more-jobs = true\n" + SETTINGS)
         found = app.settings(self.root)
-        with patch.object(app, "passed_run", return_value=""), patch.object(app, "version", return_value="1.2.3"):
+        # The release ZIP has no Git metadata. Source hashing is tested separately.
+        with patch.object(app, "source", return_value="abc"), patch.object(app, "passed_run", return_value=""), patch.object(app, "version", return_value="1.2.3"):
             with patch.dict(os.environ, {"GITHUB_REF_TYPE": "branch"}):
                 self.assertIn("passed=\n", app.plan(found))
             with patch.dict(os.environ, {"GITHUB_REF_TYPE": "tag"}), self.assertRaisesRegex(ValueError, "before a release"):
