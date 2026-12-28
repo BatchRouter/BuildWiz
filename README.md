@@ -18,7 +18,7 @@ BuildWiz also [makes the two install scripts](#install-scripts) from the app's s
 
 The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
 
-[BuildWiz 1.8.1](docs/releases/1.8.1.md) includes the reusable workflows, packaging scripts and tests. For an app, pin the commit behind the tag in its workflow.
+[BuildWiz 1.8.2](docs/releases/1.8.2.md) includes the reusable workflows, packaging scripts and tests. For an app, pin the commit behind the tag in its workflow.
 
 ## When it builds
 
@@ -49,7 +49,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.1
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.2
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -251,7 +251,7 @@ on:
 permissions: {}
 jobs:
   website:
-    uses: BatchRouter/BuildWiz/.github/workflows/pages.yml@<full commit SHA> # v1.8.1
+    uses: BatchRouter/BuildWiz/.github/workflows/pages.yml@<full commit SHA> # v1.8.2
     permissions:
       contents: read
       pages: write # Only main publishes.
@@ -281,7 +281,7 @@ Every run checks the whole website: each local link, image and `#anchor` leads s
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.1
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.2
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -289,8 +289,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.8.1 -m "Say what changed" <commit on main>
-git push origin v1.8.1
+git tag -a v1.8.2 -m "Say what changed" <commit on main>
+git push origin v1.8.2
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
@@ -355,7 +355,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.8.1
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.8.2
    permissions:
      contents: write
      packages: read
