@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tomllib
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path.cwd()
@@ -119,7 +119,11 @@ def settings(root=ROOT):
     if set(found.get("test.also", [])) - NEWEST.keys():
         raise ValueError(f"test.also can have {', '.join(NEWEST)}")
     for path in found.get("website", []):
-        if Path(path).is_absolute() or not Path(path).parts or {"..", ".github", "packaging"} & set(Path(path).parts):
+        # The same setting is consumed on Unix and Windows. A rooted
+        # Windows path can have an anchor even without a drive letter.
+        target = PureWindowsPath(path) if isinstance(path, str) else None
+        if (target is None or target.anchor or not target.parts
+                or any(part.casefold() in {"..", ".git", ".github", "packaging"} for part in target.parts)):
             raise ValueError(f"website can only have folders and files of the website, not {path}")
     for key in "windows.program", "windows.ewz-program":
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*\.exe", found.get(key, "a.exe")):
