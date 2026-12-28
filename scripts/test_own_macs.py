@@ -97,7 +97,7 @@ class OwnMacsTest(unittest.TestCase):
             self.assertEqual(sent.pop()[3], "macos-intel.failed")
             Path("dist", INTEL).write_text("x")
             own_macs.send(APP, "a/b", "macos-intel")
-            self.assertEqual(sent.pop()[3], f"dist/{INTEL}")
+            self.assertEqual(sent.pop()[3], str(Path("dist", INTEL)))
 
 
 if __name__ == "__main__":
