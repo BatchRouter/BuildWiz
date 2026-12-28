@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: BatchRouter/DesignWiz
-          ref: 3bb7d686959970bbb7c25557debbe984f974441c
+          ref: dffd6e5b4280934e735a5d1b34657f4f4e02166e
           path: .designwiz
           persist-credentials: false
       - name: Add the shared files and check the website
