@@ -377,8 +377,8 @@ class AppTest(unittest.TestCase):
         self.write('website = ["sites"]\n' + SETTINGS)
         with self.assertRaisesRegex(ValueError, "no file of its own"):
             app.source(app.settings(self.root))
-        for wrong in "/site", "../site", ".github", ".", "packaging/linux":
-            self.write(f'website = ["{wrong}"]\n' + SETTINGS)
+        for wrong in "/site", "../site", ".github", ".", "packaging/linux", "C:/site", "C:site", ".git", "PACKAGING/files", r"\site", r"..\site", 42:
+            self.write(f'website = {json.dumps([wrong])}\n' + SETTINGS)
             with self.assertRaisesRegex(ValueError, "website can only"):
                 app.settings(self.root)
 
@@ -430,7 +430,8 @@ class AppTest(unittest.TestCase):
     def test_a_tag_waits_for_the_jobs_of_the_app_itself(self):
         self.write("more-jobs = true\n" + SETTINGS)
         found = app.settings(self.root)
-        with patch.object(app, "passed_run", return_value=""), patch.object(app, "version", return_value="1.2.3"):
+        # The release ZIP has no Git metadata. Source hashing is tested separately.
+        with patch.object(app, "source", return_value="abc"), patch.object(app, "passed_run", return_value=""), patch.object(app, "version", return_value="1.2.3"):
             with patch.dict(os.environ, {"GITHUB_REF_TYPE": "branch"}):
                 self.assertIn("passed=\n", app.plan(found))
             with patch.dict(os.environ, {"GITHUB_REF_TYPE": "tag"}), self.assertRaisesRegex(ValueError, "before a release"):
