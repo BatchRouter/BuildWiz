@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -39,6 +40,22 @@ def problems(app, version, dist, root):
     return wrong
 
 
+def write_checksums(dist, name):
+    """Rebuilding an existing dist must not add the previous manifest to its own contents."""
+    manifest = dist / name
+    files = sorted((path for path in dist.iterdir() if path != manifest), key=lambda path: path.name)
+    # Keep a complete previous list if hashing or writing the new list fails.
+    with TemporaryDirectory(dir=dist) as scratch:
+        staged = Path(scratch) / name
+        with staged.open("w", encoding="ascii", newline="\n") as out:
+            for path in files:
+                with path.open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                out.write(f"{digest}  {path.name}\n")
+        staged.replace(manifest)
+    return len(files)
+
+
 def main():
     app, version, dist, root = setup.settings(), os.environ["APP_VERSION"], Path("dist").resolve(), Path.cwd()
     for name in setup.scripts(app):
@@ -50,11 +67,10 @@ def main():
     for path in list(dist.iterdir()):
         if setup.left_out(app, path.name):
             path.unlink()
-    sums = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in dist.iterdir()}
-    (dist / setup.checksums(app)).write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)), encoding="ascii")
+    count = write_checksums(dist, setup.checksums(app))
     if wrong := problems(app, version, dist, root):
         sys.exit("\n".join(wrong))
-    print(f"{len(sums) + 1} files of {app['name']} {version} are complete.")
+    print(f"{count + 1} files of {app['name']} {version} are complete.")
 
 
 if __name__ == "__main__":
