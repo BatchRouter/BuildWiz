@@ -13,8 +13,8 @@ from pathlib import Path
 import app as setup
 
 # https://github.com/BatchRouter/ExeWiz/releases. Raise both together.
-EXEWIZ = "0.5.5"
-DIGEST = "dd6481373c80212c4dd71d9e429d52c2850957ed2e29b8c7647821156e3118cc"
+EXEWIZ = "0.5.6"
+DIGEST = "2acef020f51abb5a0d1a8ebc01cbd7cf33f95105c5a07f0a6bafe7359e0ab176"
 # ExeWiz's names for the systems of app.py.
 TARGETS = {"linux-x64": "linux-x64", "linux-arm64": "linux-arm64", "macos-apple-silicon": "macos-arm64",
            "macos-intel": "macos-x64", "windows-x64": "windows-x64", "windows-arm64": "windows-arm64"}

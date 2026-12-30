@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -44,6 +45,17 @@ class AppTest(unittest.TestCase):
 
     def write(self, text):
         (self.root / "packaging/app.toml").write_text(text)
+
+    def test_release_checksums_are_repeatable(self):
+        dist = self.root / "dist"
+        dist.mkdir()
+        for name in ("b.zip", "a.ewz"):
+            (dist / name).write_bytes(name.encode())
+        expected = b"".join(hashlib.sha256(name).hexdigest().encode() + b"  " + name + b"\n"
+                            for name in (b"a.ewz", b"b.zip"))
+        for _ in range(2):
+            self.assertEqual(files.write_checksums(dist, "SHA256SUMS.txt"), 2)
+            self.assertEqual((dist / "SHA256SUMS.txt").read_bytes(), expected)
 
     def test_settings_refuse_typing_mistakes(self):
         self.assertEqual(app.settings(self.root)["systems"], list(app.SYSTEMS))
