@@ -21,6 +21,9 @@ import tomllib
 from pathlib import Path
 
 NAMES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
+NUMBER = r"(?:0|[1-9][0-9]*)"
+IDENTIFIER = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+PREVIEW = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}-{IDENTIFIER}(?:\.{IDENTIFIER})*(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 
 
 def settings(root=Path()):
@@ -49,13 +52,15 @@ def plan(app):
     if os.environ["PUBLISH"] == "true":
         if os.environ["GITHUB_REF"] != "refs/heads/dev":
             raise ValueError("Publish a preview from dev")
-        if "-" not in app["version"]:
+        if not PREVIEW.fullmatch(app["version"]):
             raise ValueError(f"{app['version']} is not a preview version")
     left_out = [NAMES[system] for system in app["systems"] if not runners[system]]
     if left_out:
         print(f"::notice::{', '.join(left_out)} is left out, because no machine is set for it", file=sys.stderr)
     builds = [{"system": system, "name": NAMES[system], "runner": runners[system]}
               for system in app["systems"] if runners[system]]
+    if not builds:
+        raise ValueError("No machine is set for any requested system")
     return f"builds={json.dumps(builds)}\n"
 
 

@@ -75,9 +75,17 @@ class InstallersTest(unittest.TestCase):
                 self.builds()
             with patch.dict(os.environ, {"PUBLISH": "false"}):
                 self.assertTrue(self.builds())
-        Path("package.json").write_text('{"version": "1.2.0"}')
-        with self.assertRaisesRegex(ValueError, "not a preview"):
-            self.builds()
+        for version in ("1.2.0", "1.2.0+build-3", "1.2.0-", "1.2.0-rc.01", "v1.2.0-rc", "not-a-version"):
+            Path("package.json").write_text(json.dumps({"version": version}))
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "not a preview"):
+                self.builds()
+        Path("package.json").write_text('{"version": "1.2.0-rc.0+build-3"}')
+        self.assertEqual(self.builds()[0]["system"], "linux")
+
+    def test_no_empty_preview(self):
+        with patch.dict(os.environ, {"LINUX": "", "MAC": ""}):
+            with self.assertRaisesRegex(ValueError, "No machine"):
+                self.builds()
 
     def test_a_draft_is_used_again_and_a_release_is_not(self):
         installers.draft(installers.settings())
