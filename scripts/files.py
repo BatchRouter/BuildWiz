@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -42,12 +43,16 @@ def problems(app, version, dist, root):
 def write_checksums(dist, name):
     """Rebuilding an existing dist must not add the previous manifest to its own contents."""
     manifest = dist / name
-    files = sorted(path for path in dist.iterdir() if path != manifest)
-    with manifest.open("w", encoding="ascii", newline="\n") as out:
-        for path in files:
-            with path.open("rb") as source:
-                digest = hashlib.file_digest(source, "sha256").hexdigest()
-            out.write(f"{digest}  {path.name}\n")
+    files = sorted((path for path in dist.iterdir() if path != manifest), key=lambda path: path.name)
+    # Keep a complete previous list if hashing or writing the new list fails.
+    with TemporaryDirectory(dir=dist) as scratch:
+        staged = Path(scratch) / name
+        with staged.open("w", encoding="ascii", newline="\n") as out:
+            for path in files:
+                with path.open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                out.write(f"{digest}  {path.name}\n")
+        staged.replace(manifest)
     return len(files)
 
 

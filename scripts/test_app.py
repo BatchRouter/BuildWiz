@@ -56,6 +56,11 @@ class AppTest(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(files.write_checksums(dist, "SHA256SUMS.txt"), 2)
             self.assertEqual((dist / "SHA256SUMS.txt").read_bytes(), expected)
+        with patch.object(hashlib, "file_digest", side_effect=[hashlib.sha256(b"changed"), OSError("read failed")]):
+            with self.assertRaisesRegex(OSError, "read failed"):
+                files.write_checksums(dist, "SHA256SUMS.txt")
+        self.assertEqual((dist / "SHA256SUMS.txt").read_bytes(), expected)
+        self.assertEqual({path.name for path in dist.iterdir()}, {"a.ewz", "b.zip", "SHA256SUMS.txt"})
 
     def test_settings_refuse_typing_mistakes(self):
         self.assertEqual(app.settings(self.root)["systems"], list(app.SYSTEMS))
