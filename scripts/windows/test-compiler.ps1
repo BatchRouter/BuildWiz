@@ -1,5 +1,7 @@
 # Exercise the packaging helper without downloading or installing software.
 $ErrorActionPreference = 'Stop'
+# Load the HTTP exception type before shadowing the web cmdlet on a clean runner.
+Import-Module Microsoft.PowerShell.Utility
 $helper = Join-Path $PSScriptRoot 'install-compiler.ps1'
 $pinned = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
 
