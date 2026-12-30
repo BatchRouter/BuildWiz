@@ -22,6 +22,9 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s scripts
+      - name: Test compiler downloads without installing software
+        shell: pwsh
+        run: ./scripts/windows/test-compiler.ps1
       - run: shellcheck -S warning scripts/*.sh scripts/*/*.sh
       - name: Write one install script of every shape
         run: python3 -B scripts/test_installs.py --write "$RUNNER_TEMP/install-scripts"

@@ -10,6 +10,7 @@ Thank you for helping.
 ```sh
 python3 -B -m unittest discover -s scripts
 shellcheck -S warning scripts/*.sh scripts/*/*.sh
+pwsh -NoProfile -File scripts/windows/test-compiler.ps1
 ```
 
 These checks do not build an app. For a change to the packages or the workflows, open a draft pull request in an app that names your commit, and link its run.
