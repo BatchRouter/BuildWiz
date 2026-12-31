@@ -18,7 +18,7 @@ BuildWiz also [makes the two install scripts](#install-scripts) from the app's s
 
 The two files in your app are `packaging/app.toml` with its settings and `.github/workflows/build.yml`, which calls [app.yml](.github/workflows/app.yml) here. An app in a private repository can use BuildWiz in [another way](#an-app-in-a-private-repository).
 
-[BuildWiz 1.8.4](docs/releases/1.8.4.md) includes the reusable workflows, packaging scripts and tests. For an app, pin the commit behind the tag in its workflow.
+[BuildWiz 1.8.5](docs/releases/1.8.5.md) includes the reusable workflows, packaging scripts and tests. For an app, pin the commit behind the tag in its workflow.
 
 BuildWiz uses the verified ExeWiz 0.5.6 kit to package desktop apps. Repeating the release step on the same files produces the same checksum list, even when a previous list is still in the output folder.
 
@@ -51,7 +51,7 @@ The Rust version is fixed in [app.py](scripts/app.py), so a new compiler arrives
      contents: read
    jobs:
      app:
-       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.4
+       uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.5
        permissions:
          actions: read
          contents: write # Only the job that publishes a tag uses it.
@@ -253,7 +253,7 @@ on:
 permissions: {}
 jobs:
   website:
-    uses: BatchRouter/BuildWiz/.github/workflows/pages.yml@<full commit SHA> # v1.8.4
+    uses: BatchRouter/BuildWiz/.github/workflows/pages.yml@<full commit SHA> # v1.8.5
     permissions:
       contents: read
       pages: write # Only main publishes.
@@ -271,6 +271,10 @@ website = true
 
 The shared styles, header, footer, font, mark and analytics control come from [DesignWiz](https://github.com/BatchRouter/DesignWiz/tree/main/website), at the commit that `pages.yml` names. Its guide tells how a page names where they go, and how to [see a website from a checkout](https://github.com/BatchRouter/DesignWiz/tree/main/website#see-a-page-from-a-checkout). The website's folder and header button are in DesignWiz's `website/projects.json`, so a new app is added there first.
 
+When a product goes live, check that its website and manual open before updating the DesignWiz commit in `pages.yml`. Build an existing app's site with that revision and compare the **Wiz projects** links in the footer with `website/projects.json`. Each public project should appear once, in order, and entries marked `"live": false` should stay hidden. On the home page, check that only the current app has `aria-current="page"` in that list.
+
+To publish the updated footer on an app's site, pin the new BuildWiz commit in the app's call to `pages.yml`, check the pull request build and publish from `main`. The app's packaging workflow can keep its own pin.
+
 | Input | Meaning |
 | --- | --- |
 | `files` | Files of the app to serve from the website's main folder, such as install scripts. Shell and PowerShell scripts are checked first. Left out when there are none. |
@@ -283,7 +287,7 @@ Every run checks the whole website: each local link, image and `#anchor` leads s
 An app names a full commit SHA, with the version behind it:
 
 ```yaml
-uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.4
+uses: BatchRouter/BuildWiz/.github/workflows/app.yml@<full commit SHA> # v1.8.5
 ```
 
 The workflow and its scripts come from that one commit, so nothing changes in an app until this line does. To raise it, change the SHA and the version in a pull request to the app's `dev`. That pull request builds and checks every file with the new setup.
@@ -291,8 +295,8 @@ The workflow and its scripts come from that one commit, so nothing changes in an
 To make a new version, merge the change through `dev` and `test` into `main`, and tag that commit with a line about what changed:
 
 ```sh
-git tag -a v1.8.4 -m "Say what changed" <commit on main>
-git push origin v1.8.4
+git tag -a v1.8.5 -m "Say what changed" <commit on main>
+git push origin v1.8.5
 ```
 
 Raise the last number for a fix, the middle one for something new, and the first when an app has to change something itself.
@@ -357,7 +361,7 @@ The app keeps three small files:
 3. A workflow that calls the shared one:
 
    ```yaml
-   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.8.4
+   uses: BatchRouter/BuildWiz/.github/workflows/installers.yml@<full commit SHA> # v1.8.5
    permissions:
      contents: write
      packages: read
